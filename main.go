@@ -46,6 +46,7 @@ func main() {
 	r.Mount("/timeline", app.timelineRoutes())
 	r.Mount("/analytics", app.analyticsRoutes())
 	r.Mount("/api/analytics", app.analyticsAPIRoutes())
+	r.Mount("/auth", app.authRoutes())
 
 	csrf := http.NewCrossOriginProtection()
 	srv := &http.Server{

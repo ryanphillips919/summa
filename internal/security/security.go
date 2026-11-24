@@ -1,3 +1,4 @@
+// Package security helps implement session management, RBAC level of controls, OIDC etc etc.
 package security
 
 import (
@@ -34,7 +35,7 @@ func generateSalt() ([]byte, error) {
 	return salt, nil
 }
 
-// use this function for signups
+// GenerateHashPassword use this function for signups
 func GenerateHashPassword(password []byte) (string, error) {
 	salt, err := generateSalt()
 	if err != nil {
@@ -51,7 +52,7 @@ func GenerateHashPassword(password []byte) (string, error) {
 	return encoded, nil
 }
 
-// use this function for logins
+// ValidatePassword use this function for logins
 func ValidatePassword(givenPassword []byte, dbHash string) (bool, error) {
 	m, t, p, salt, storedKey, err := parseHash(dbHash)
 	if err != nil {
