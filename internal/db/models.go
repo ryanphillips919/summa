@@ -16,7 +16,6 @@ type Account struct {
 }
 
 type AnalyticsRun struct {
-	ID                  int64
 	OrganizationID      int64
 	CreatedAt           string
 	SourceTransactionID int64

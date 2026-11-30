@@ -46,7 +46,10 @@ def main() -> None:
             }
             result["cash_movements"] = movements
             result["opening_cash_balance"] = snapshot["opening_cash_balance"]
-
+            result["source_transaction_id"] = snapshot["source_transaction_id"]
+            result["forecast_days"] = args.forecast_days
+            result["observation_days"] = args.observation_days
+            
             result_json = json.dumps(result, separators=(",", ":"))
             save_analytics_run(
                 args.database,

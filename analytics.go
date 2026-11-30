@@ -2,11 +2,13 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 
 	"summa/internal/analytics"
+	"summa/internal/db"
 	"summa/views"
 
 	"github.com/go-chi/chi/v5"
@@ -58,22 +60,22 @@ func (app *App) analyticsHandler(
 		return
 	}
 
-	run, err := app.queries.GetLatestAnalyticsRun(r.Context(), app.orgID)
+	run, err := app.queries.GetAnalyticsRun(r.Context(), app.orgID)
 	if errors.Is(err, sql.ErrNoRows) ||
 		(err == nil && currentTransactionID > run.SourceTransactionID) {
-		_, err = analytics.RunDatabase(
+		result, runErr := analytics.RunDatabase(
 			r.Context(),
 			app.databasePath,
 			app.orgID,
 			30,
 			120,
 		)
-		if errors.Is(err, analytics.ErrNoCashMovements) {
+		if errors.Is(runErr, analytics.ErrNoCashMovements) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if err != nil {
-			log.Printf("run analytics: %v", err)
+		if runErr != nil {
+			log.Printf("run analytics: %v", runErr)
 			writeJSONError(
 				w,
 				http.StatusInternalServerError,
@@ -81,7 +83,36 @@ func (app *App) analyticsHandler(
 			)
 			return
 		}
-		run, err = app.queries.GetLatestAnalyticsRun(r.Context(), app.orgID)
+
+		var analysis struct {
+			SourceTransactionID int64 `json:"source_transaction_id"`
+			ForecastDays        int64 `json:"forecast_days"`
+			ObservationDays     int64 `json:"observation_days"`
+			Summary             struct {
+				ForecastModel string `json:"forecast_model"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal(result, &analysis); err != nil {
+			log.Printf("decode analytics result: %v", err)
+			writeJSONError(
+				w,
+				http.StatusInternalServerError,
+				"analytics returned an invalid result",
+			)
+			return
+		}
+
+		run, err = app.queries.UpsertAnalyticsRun(
+			r.Context(),
+			db.UpsertAnalyticsRunParams{
+				OrganizationID:      app.orgID,
+				SourceTransactionID: analysis.SourceTransactionID,
+				ForecastDays:        analysis.ForecastDays,
+				ObservationDays:     analysis.ObservationDays,
+				Model:               analysis.Summary.ForecastModel,
+				ResultJson:          string(result),
+			},
+		)
 	}
 	if err != nil {
 		log.Printf("read analytics run: %v", err)

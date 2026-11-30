@@ -9,21 +9,18 @@ import (
 	"context"
 )
 
-const getLatestAnalyticsRun = `-- name: GetLatestAnalyticsRun :one
+const getAnalyticsRun = `-- name: GetAnalyticsRun :one
 
-SELECT id, organization_id, created_at, source_transaction_id, forecast_days, observation_days, model, result_json
+SELECT organization_id, created_at, source_transaction_id, forecast_days, observation_days, model, result_json
 FROM analytics_runs
 WHERE organization_id = ?
-ORDER BY id DESC
-LIMIT 1
 `
 
-// Analytics result snapshots are written by Python and read by Go.
-func (q *Queries) GetLatestAnalyticsRun(ctx context.Context, organizationID int64) (AnalyticsRun, error) {
-	row := q.db.QueryRowContext(ctx, getLatestAnalyticsRun, organizationID)
+// Analytics result snapshots are calculated by Python and saved by Go.
+func (q *Queries) GetAnalyticsRun(ctx context.Context, organizationID int64) (AnalyticsRun, error) {
+	row := q.db.QueryRowContext(ctx, getAnalyticsRun, organizationID)
 	var i AnalyticsRun
 	err := row.Scan(
-		&i.ID,
 		&i.OrganizationID,
 		&i.CreatedAt,
 		&i.SourceTransactionID,
@@ -46,4 +43,54 @@ func (q *Queries) LatestTransactionID(ctx context.Context, organizationID int64)
 	var latest_transaction_id int64
 	err := row.Scan(&latest_transaction_id)
 	return latest_transaction_id, err
+}
+
+const upsertAnalyticsRun = `-- name: UpsertAnalyticsRun :one
+INSERT INTO analytics_runs (
+  organization_id,
+  source_transaction_id,
+  forecast_days,
+  observation_days,
+  model,
+  result_json
+) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (organization_id) DO UPDATE SET
+  created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+  source_transaction_id = excluded.source_transaction_id,
+  forecast_days = excluded.forecast_days,
+  observation_days = excluded.observation_days,
+  model = excluded.model,
+  result_json = excluded.result_json
+RETURNING organization_id, created_at, source_transaction_id, forecast_days, observation_days, model, result_json
+`
+
+type UpsertAnalyticsRunParams struct {
+	OrganizationID      int64
+	SourceTransactionID int64
+	ForecastDays        int64
+	ObservationDays     int64
+	Model               string
+	ResultJson          string
+}
+
+func (q *Queries) UpsertAnalyticsRun(ctx context.Context, arg UpsertAnalyticsRunParams) (AnalyticsRun, error) {
+	row := q.db.QueryRowContext(ctx, upsertAnalyticsRun,
+		arg.OrganizationID,
+		arg.SourceTransactionID,
+		arg.ForecastDays,
+		arg.ObservationDays,
+		arg.Model,
+		arg.ResultJson,
+	)
+	var i AnalyticsRun
+	err := row.Scan(
+		&i.OrganizationID,
+		&i.CreatedAt,
+		&i.SourceTransactionID,
+		&i.ForecastDays,
+		&i.ObservationDays,
+		&i.Model,
+		&i.ResultJson,
+	)
+	return i, err
 }
