@@ -3,26 +3,6 @@ const money = new Intl.NumberFormat("en-US", {
   currency: "USD",
 });
 
-const categories = {
-  aws: "Cloud services",
-  "google ads": "Marketing",
-  "freelance contractor": "Contractors",
-  "city utilities": "Utilities",
-  "office depot": "Office supplies",
-  "office warehouse": "Office supplies",
-  "travel hub": "Travel exception",
-};
-
-function categoryFor(movement) {
-  const ledgerCategory = movement.category?.trim();
-  if (ledgerCategory) {
-    return ledgerCategory;
-  }
-
-  const vendor = movement.vendor?.trim().toLowerCase() || "";
-  return categories[vendor] || "Other operating expense";
-}
-
 function balanceData(actual, forecast, openingCashBalance) {
   let actualBalance = openingCashBalance;
 
@@ -232,7 +212,7 @@ export function buildSankey(data, openingCashBalance = 0) {
   data
     .filter((movement) => movement.amount < 0)
     .forEach((movement) => {
-      const category = categoryFor(movement);
+      const category = movement.category;
       const total = spendingByCategory.get(category) || 0;
 
       spendingByCategory.set(category, total + Math.abs(movement.amount));

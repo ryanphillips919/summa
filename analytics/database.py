@@ -99,7 +99,7 @@ def load_cash_snapshot(
                 "date": movement_date,
                 "amount": cash_cents / 100,
                 "description": description,
-                "category": category,
+                "category": category or "Uncategorized",
             }
             for transaction_id, movement_date, cash_cents, description, category in rows
         ],
