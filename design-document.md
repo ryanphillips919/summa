@@ -1,1197 +1,1164 @@
 # Summa: Use Cases, Requirements, and Feature Plan
 
-**Team:** Summa
-**Members:** Sawyer Evans, David Kendall, Ryan Phillips, Graham Taggart
-**Last updated:** 11/24/2026
+**Team working plan · updated 30 November 2026**  
+**Team:** Graham Taggart, Ryan Phillips, Sawyer Evans, David Kendall  
+**Status:** This plan incorporates the 30 November team meeting and Sawyer’s follow-up. Feature descriptions state planned outcomes, not claims that the features are implemented. The Summa team reviewed the document; the use cases also received an AI-assisted structural and workflow-link check.
 
 ## Contents
 
 1. [Product vision](#1-product-vision)
-2. [Use Cases](#2-use-cases)
+2. [Use cases](#2-use-cases)
 3. [Workflows](#3-workflows)
 4. [Architecture](#4-architecture)
 5. [Features](#5-features)
 6. [Personnel](#6-personnel)
-7. [Development Process](#7-development-process)
+7. [Development process](#7-development-process)
 8. [Changes since week 12 feedback](#8-changes-since-week-12-feedback)
-
----
+9. [Open decisions and evidence](#9-open-decisions-and-evidence)
 
 ## 1. Product vision
 
-> DRAFT, adapted from slides 1-2 of the demo presentation. Rewrite in the team's own words.
+Summa is a web-based accounting prototype primarily for small businesses where owners, bookkeepers, and staff share financial work. It combines understandable financial workflows, double-entry records, live collaboration on drafts with visible presence, useful financial reports, and a traceable history. Small businesses are the primary audience, but features useful to larger organizations are not excluded merely because of their size; each addition must justify its complexity and fit the capstone. A business can record receivables, payables, cash income and expenses, and adjustments without requiring a full ERP. The project also gives four computer science students substantive work on concurrency, reliability, security, accounting data, and measured performance.
 
-Summa is a web-based accounting system for small businesses whose books are a team responsibility, not one accountant's. Existing tools (QuickBooks, Sage Intacct, Xero) are slow, costly, and built for a single trained user, so sharing the books usually means exporting a spreadsheet. Summa gives the whole team one live double-entry ledger they can open and edit together in real time, with every change recorded so anyone can trace the books back change by change.
+The original vision and presentation describe a shared financial core with live collaboration, understandable history, reporting, analysis and potential programmatic access. These are design goals, not proof that competing products are slow or unusable. Interviews and task-based evaluation should test the value proposition. Summa is a capstone prototype, not a promise of QuickBooks parity, legal compliance, or production-readiness for real businesses.
 
-### Actors
+**Actors and proposed authority**
 
-> DRAFT. The three human roles come from the "Owner, editor and viewer roles" goal on slide 8. Confirm the names and what each may do.
+| Actor | Goals and proposed access |
+|---|---|
+| Owner | Set up one organization; manage members, roles, settings; perform Editor and Viewer actions. |
+| Editor | Maintain master data and drafts, post permitted transactions and corrections, read records and reports. |
+| Viewer | Read authorized records, reports, timeline and live changes; no financial or administrative mutations. |
+| Visitor | Register, accept an invitation, sign in or request access recovery. |
+| System | Expire sessions, deliver notifications, restore views, refresh analysis, and operate scheduled backups. |
+| Authorized external client | Read limited organization data through an optional MCP interface; never bypass a user's role. |
 
-| Actor                               | Description                                                                                           | Goals they bring to the system                                                                          |
-|-------------------------------------|-------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
-| Owner                               | The person who created the organization in Summa (business owner or lead accountant). Administers it. | Set up the organization, invite teammates and assign roles, lock periods, do everything an Editor can   |
-| Editor (bookkeeper)                 | A teammate who records and corrects financial activity. May not be a trained accountant.              | Post journal entries, create and post invoices, record payments, manage customers, review flagged items |
-| Viewer                              | A teammate or stakeholder with read-only access (manager, investor, outside accountant).              | See the dashboard, reports, timeline and analytics without being able to change the books               |
-| Identity provider (external system) | An OIDC/OAuth2 provider used for sign-in (F-14).                                                      | Authenticate a person and return their identity to Summa                                                |
-| System (scheduled / background)     | Summa itself acting without a user: session expiry, analytics refresh after a ledger change.          | Keep sessions short-lived, keep forecasts current                                                       |
+The team favored predefined Viewer, Editor and Admin roles rather than user-defined roles. This plan uses **Owner** for the administrative role; the exact permissions remain a design decision. Roles are intentionally coarse. Each user needs access to one organization; the schema may accommodate future memberships but multi-organization switching is not required. Staff, outside accountants, and business owners are personas, not necessarily separate security roles. The permission details and account recovery mechanism are implementation decisions.
 
----
+**Scope convention.** Essential = infrastructure necessary to operate safely; Defining = user value for the capstone; Advanced = individually owned reach work, contingent on core quality and available time. These ranks describe the planned features rather than their implementation status. Optional/out-of-scope use cases are explicitly marked.
 
-## 2. Use Cases
+**Working boundary:** single currency per organization (initially USD), accrual-oriented ledger, tax-exclusive examples, manual payment recording with no money movement, no inventory; a bank connection is planned, with provider and scope undecided. No sales tax calculations or filing; users may record tax liabilities with a suitable journal entry after professional review. Demo data is synthetic. Accounting behavior requires validation with a knowledgeable reviewer before the prototype is used for actual books.
 
-### 2.1 Use case index
+## 2. Use cases
 
-> DRAFT. The list comes from the routes, schema, sidebar navigation, and branches in the repo.
-> **[TEAM: confirm which 3-5 are Primary.]** Five are marked here, which is the maximum.
-> Feature IDs refer to section 5.
+### 2.1 Index and traceability
 
-| ID    | Title                                      | Actor                 | Primary? | Status             | Workflows               | Features         |
-|-------|--------------------------------------------|-----------------------|----------|--------------------|-------------------------|------------------|
-| UC-01 | Sign up and create an organization         | Owner                 | No       | Active             | WF-01a                  | F-03, F-06       |
-| UC-02 | Log in and log out                         | Owner, Editor, Viewer | No       | Active             | WF-02a                  | F-03             |
-| UC-03 | Manage my account                          | Owner, Editor, Viewer | No       | Active             | WF-03a                  | F-03, F-19       |
-| UC-04 | Change organization settings               | Owner                 | No       | Active             | WF-04a                  | F-19             |
-| UC-05 | Invite members and assign roles            | Owner                 | No       | Active             | WF-05a                  | F-16             |
-| UC-06 | Post a journal entry                       | Editor                | **Yes**  | Active             | WF-06a (chosen), WF-06b | F-01, F-10       |
-| UC-07 | Edit the books together in real time       | Editor                | **Yes**  | Active             | WF-07a (chosen), WF-07b | F-10, F-01       |
-| UC-08 | Invoice a customer and record payment      | Editor                | **Yes**  | Active             | WF-08a (chosen), WF-08b | F-04, F-01, F-12 |
-| UC-09 | Trace a change on the timeline             | Editor, Viewer        | **Yes**  | Active             | WF-09a (chosen), WF-09b | F-11, F-33       |
-| UC-10 | Review the cash forecast and flagged items | Owner, Editor         | **Yes**  | Active             | WF-10a (chosen), WF-10b | F-02             |
-| UC-11 | Manage customers                           | Editor                | No       | Active             | WF-11a                  | F-12             |
-| UC-12 | Manage the chart of accounts               | Owner, Editor         | No       | Active             | WF-12a                  | F-18, F-01       |
-| UC-13 | View the dashboard                         | Owner, Editor, Viewer | No       | Active             | WF-13a                  | F-15             |
-| UC-14 | View financial reports                     | Owner, Editor, Viewer | No       | Active             | WF-14a                  | F-13             |
-| UC-15 | Reset a forgotten password                 | Owner, Editor, Viewer | No       | Active             | WF-15a                  | F-03             |
-| UC-16 | Sign in with an external provider          | Owner, Editor, Viewer | No       | Active             | WF-16a                  | F-14             |
-| UC-17 | Expire an idle session                     | System                | No       | Active             | WF-17a                  | F-03             |
-| UC-18 | Reverse a posted transaction               | Editor                | No       | Active             | WF-18a                  | F-01, F-11       |
-| UC-19 | Refresh analytics after the ledger changes | System                | No       | Active             | WF-19a                  | F-02             |
-| UC-20 | Record a vendor bill and pay it            | Editor                | No       | **[TEAM: decide]** | WF-20a                  | F-17             |
-| UC-21 | Import transactions from Excel / CSV       | Editor                | No       | **[TEAM: decide]** | WF-21a                  | F-30             |
-| UC-22 | Close and lock a month                     | Owner                 | No       | **[TEAM: decide]** | WF-22a                  | F-20             |
+The IDs UC-01 through UC-22 retain Graham's meanings; new IDs begin at UC-23. The active use cases have corresponding sketches in the linked PDF, including the new bank-connection use case; UC-21 is deferred and retains its identifier only. Primary cases UC-06, 07, 08, 09 and 20 each have two alternatives. P = primary. Optional and excluded use cases are labeled; their scenarios describe potential future behavior. Feature IDs map to §5. The workflow and use case numbers share the same suffix.
 
-### 2.2 Primary use cases
+| Use case | Goal | Status | Workflow(s) | Features |
+|---|---|---|---|---|
+| UC-01 | Sign up and create an organization | Core | WF-01a | F-03, F-06, F-18 |
+| UC-02 | Log in and log out | Core | WF-02a | F-03 |
+| UC-03 | Manage my account | Core | WF-03a | F-03, F-19 |
+| UC-04 | Change organization settings | Core | WF-04a | F-06, F-19 |
+| UC-05 | Invite members and assign roles | Core | WF-05a | F-03, F-16 |
+| UC-06 | Post a journal entry | Core · P | WF-06a, WF-06b | F-01, F-18, F-10 |
+| UC-07 | Edit the books together in real time | Core · P | WF-07a, WF-07b | F-10, F-01, F-16, F-37 (candidate) |
+| UC-08 | Invoice a customer and record payment | Core · P | WF-08a, WF-08b | F-04, F-01, F-12, F-10, F-37 (candidate) |
+| UC-09 | Trace a change on the timeline | Core · P | WF-09a, WF-09b | F-11, F-01, F-33 |
+| UC-10 | Review the cash forecast and flagged items | Core baseline; enhancements conditional | WF-10a | F-02, F-31 |
+| UC-11 | Manage customers | Core | WF-11a | F-12 |
+| UC-12 | Manage the chart of accounts | Core | WF-12a | F-18, F-01 |
+| UC-13 | View the dashboard | Core | WF-13a | F-15, F-13 |
+| UC-14 | View financial reports | Core | WF-14a | F-13, F-01 |
+| UC-15 | Reset a forgotten password | Core; delivery method undecided | WF-15a | F-03 |
+| UC-16 | Sign in with an external provider | Optional | WF-16a | F-14 |
+| UC-17 | Expire an idle session | Core | WF-17a | F-03 |
+| UC-18 | Reverse a posted transaction | Core | WF-18a | F-01, F-11 |
+| UC-19 | Refresh analytics after the ledger changes | Core baseline; refresh strategy undecided | WF-19a | F-02, F-31 |
+| UC-20 | Record a vendor bill and pay it | Core · P | WF-20a, WF-20b | F-17, F-01, F-34 |
+| UC-21 | Import transactions from Excel / CSV | Deferred; original ID retained | — | F-30 reserved |
+| UC-22 | Close and lock a month | Optional / team decision | WF-22a | F-20 |
+| UC-23 | Record direct income or expense | Core | WF-23a | F-35, F-01 |
+| UC-24 | Manage vendors | Core | WF-24a | F-34 |
+| UC-25 | Export accounting data | Core | WF-25a | F-36, F-13 |
+| UC-26 | Read data through MCP | Optional stretch | WF-26a | F-32 |
+| UC-27 | Connect a bank account and retrieve transactions | Planned; provider and scope undecided | WF-27a | F-38, F-03, F-06 |
 
-> DRAFT. Exception paths are taken from what the code already enforces (noted in parentheses) plus cases the team will have to decide. The team must be able to defend each one.
-
-#### UC-06: Post a journal entry
-
-- **Actor:** Editor
-- **User story:** As an editor, I want to record a business event as a balanced journal entry so that the books reflect what actually happened.
-- **Main success scenario:**
-  1. Editor opens the General Journal and chooses "New entry".
-  2. System shows an entry form with today's date, a description field, and two empty lines (account, debit or credit, amount).
-  3. Editor enters the date and description, picks an account for each line, and enters amounts.
-  4. System shows running debit and credit totals and whether they match.
-  5. Editor adds more lines if needed and chooses "Post".
-  6. System checks the entry, saves the transaction and all its lines together, and shows it at the top of the journal.
-  7. System updates the journal, dashboard and timeline for everyone else viewing them.
-- **Exceptions and alternates:**
-  - 3a. The account the editor needs does not exist: editor creates it without leaving the form (UC-12), and the form keeps what was typed.
-  - 5a. Debits do not equal credits: system refuses to post, shows the difference, and keeps the form (ledger rule 3; `ledger.PostInTx`).
-  - 5b. Fewer than two lines: system refuses and explains that money must come from one account and go to another (ledger rule 1).
-  - 5c. A zero or negative amount, or a missing direction: system marks the line and refuses (schema `CHECK (amount > 0)`).
-  - 5d. The date falls in a locked month: system refuses and names the locked period (UC-22). **[TEAM: only if period locks are in scope.]**
-  - 6a. Saving fails partway: nothing is saved, the editor sees an error and can retry with the form intact (single database transaction, ledger rule 2).
-  - 6b. Connection lost before the response: on reconnect the system shows whether the entry posted, so the editor does not post it twice. **[TEAM: decide how duplicates are prevented, e.g. an idempotency key per form.]**
-  - 6c. Viewer attempts to post: system refuses; the "New entry" control is not shown to viewers.
-  - Alternate: the editor made a mistake in an already-posted entry. Posted entries are never edited; see UC-18.
-- **Touches:** database (accounts, transactions, entries), authentication and sessions, authorization (roles), NATS (change notification), SSE stream to browsers
-- **Related workflow:** WF-06a (chosen), WF-06b (alternative)
-- **Features:** F-01, F-10
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
-
-#### UC-07: Edit the books together in real time
-
-- **Actor:** Editor (two or more at once)
-- **User story:** As an editor, I want to see my teammates' changes the moment they make them so that we can work on the same books without overwriting each other or exporting spreadsheets.
-- **Main success scenario:**
-  1. Editor A and Editor B each open the General Journal.
-  2. System shows each of them the current journal and how many people are online.
-  3. Editor A double-clicks a cell, changes a value, and saves.
-  4. System stores the change, records it in the history, and pushes it to every open browser.
-  5. Editor B sees the changed cell update and flash without reloading; totals recalculate.
-  6. Both editors see the same journal.
-- **Exceptions and alternates:**
-  - 3a. A and B edit the same cell at nearly the same time: the server applies edits in the order it receives them; the later one wins, both editors see the final value, and both edits appear in the timeline. **[TEAM: confirm last-write-wins, or warn the second editor that the cell changed under them.]**
-  - 3b. B is mid-edit when A's change to a different cell arrives: B's unsaved input is kept and A's change still appears.
-  - 4a. The edit would unbalance the ledger: system rejects it and A's cell returns to its previous value with an explanation.
-  - 4b. The saved values are identical to what the server has: nothing is stored and no history entry is created (the demo already diffs before storing).
-  - 5a. B's live connection drops: system shows a "reconnecting" state, and on reconnect B receives the current journal, not a stale one.
-  - 5b. B's session expires while watching (UC-17): the stream ends and B is sent to the login page.
-  - 2a. A viewer has the journal open: they see live updates but cannot enter edit mode.
-- **Touches:** NATS JetStream (key-value bucket and watch), SSE stream to browsers (Datastar), database (transactions, entries), authentication and sessions, authorization (roles)
-- **Related workflow:** WF-07a (chosen), WF-07b (alternative)
-- **Features:** F-10, F-01
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
-
-> Note for the team: the current `/demo` journal edits period totals directly in a NATS key-value bucket. `docs/ledger-rules.md` says this violates rule 6 and that the real UI must post entries. The exception paths above assume the post-entries design.
-
-#### UC-08: Invoice a customer and record payment
-
-- **Actor:** Editor
-- **User story:** As an editor, I want to bill a customer and record when they pay so that receivables and revenue in the ledger are always correct.
-- **Main success scenario:**
-  1. Editor opens Invoices and chooses "New invoice".
-  2. System shows a draft with the next invoice number, today's issue date, and a customer picker.
-  3. Editor picks a customer, sets the due date, and adds lines (description, quantity, unit price).
-  4. System shows the running total.
-  5. Editor chooses "Post invoice".
-  6. System posts a balanced entry (debit Accounts Receivable, credit Revenue) for the total, links it to the invoice, and marks the invoice posted.
-  7. Later, editor opens the invoice and chooses "Record payment", entering the amount and date.
-  8. System posts a balanced entry (debit Cash, credit Accounts Receivable) and shows the invoice's remaining balance.
-- **Exceptions and alternates:**
-  - 3a. The customer does not exist yet: editor adds the customer inline (UC-11) and returns to the draft.
-  - 3b. Quantity is zero or negative, or price is negative: system marks the line and does not save it (schema checks).
-  - 5a. The invoice has no lines or totals zero: system refuses to post ("invoice total must be positive").
-  - 5b. The invoice number is already used in this organization: system refuses and suggests the next free number (unique per organization).
-  - 5c. Someone else already posted this invoice: system says so and shows the posted invoice; no second ledger entry is created (`ErrAlreadyPosted`).
-  - 5d. The receivable or revenue account is missing or the wrong type: system names the problem and links to the chart of accounts.
-  - 6a. Posting fails partway: neither the ledger entry nor the "posted" link is saved (one database transaction).
-  - 6b. Editor tries to add or change a line after posting: system refuses; a posted invoice is corrected with a reversal (UC-18).
-  - 7a. Payment is more than the remaining balance: system refuses, or records the excess as a customer credit. **[TEAM: decide.]**
-  - 7b. Partial payment: system records it and shows the invoice as partly paid with the remaining balance.
-  - Alternate: editor saves the draft without posting and returns to it later.
-- **Touches:** database (customers, invoices, invoice_lines, accounts, transactions, entries), authentication and sessions, authorization (roles), NATS and SSE (so open dashboards update)
-- **Related workflow:** WF-08a (chosen), WF-08b (alternative)
-- **Features:** F-04, F-01, F-12
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
-
-> Note for the team: invoice posting exists and is tested (`internal/invoicing`). Recording a payment (steps 7-8) is not in the current branch, and there is no email delivery of invoices. Decide whether "send invoice" is in scope; if so it adds an email service to section 4.5.
-
-#### UC-09: Trace a change on the timeline
-
-- **Actor:** Editor or Viewer
-- **User story:** As a team member, I want to see who changed the books, when, and what they changed so that I can trust the numbers and find mistakes.
-- **Main success scenario:**
-  1. User opens the Timeline.
-  2. System shows every change to the ledger, newest first, with who made it, when, and a summary.
-  3. User filters by date range, account, or person.
-  4. System shows only the matching changes.
-  5. User selects a change.
-  6. System shows the before and after values for that change and links to the affected entry.
-  7. New changes made by others appear at the top while the user is watching.
-- **Exceptions and alternates:**
-  - 2a. No changes yet: system shows an empty state explaining that changes will appear here.
-  - 4a. The filter matches nothing: system says so and offers to clear the filter.
-  - 2b. The history is long: system loads it in pages and keeps scrolling responsive.
-  - 7a. The live connection drops: system shows "reconnecting" and fills in missed changes on reconnect, with no duplicates.
-  - 6a. The change is a reversal: system links the reversal and the original to each other.
-  - Alternate: user picks two points in time and asks for the difference between the books at those moments (F-33).
-- **Touches:** NATS JetStream (history, watch), SSE stream to browsers, database (transactions, entries, users), authentication and sessions
-- **Related workflow:** WF-09a (chosen), WF-09b (alternative)
-- **Features:** F-11, F-33
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
-
-> Note for the team: the timeline currently replays up to 64 revisions of the demo KV bucket, held in memory per request, with no author recorded. `docs/ledger-rules.md` lists "where the log lives" (NATS or SQLite as system of record) as an open decision; this use case depends on it.
-
-#### UC-10: Review the cash forecast and flagged items
-
-- **Actor:** Owner or Editor
-- **User story:** As an owner, I want to see where cash is heading and which transactions look unusual so that I can act before there is a problem.
-- **Main success scenario:**
-  1. User opens Analytics.
-  2. System loads the organization's cash movements from the ledger, runs the forecast, and shows a summary, a projected cash balance chart with a confidence band, and where cash moved.
-  3. User switches the chart between cash balance and daily cash flow.
-  4. System redraws the chart.
-  5. User reads the "Needs attention" table of unusual expenses and possible duplicates, each with the reason it was flagged.
-  6. User marks an item as reviewed.
-  7. System records the review and stops highlighting the item; the ledger itself is not changed.
-- **Exceptions and alternates:**
-  - 2a. The organization has no cash entries: system shows an empty state that explains what to record first, not an error.
-  - 2b. Fewer than 28 days of history: system falls back to the 7-day average, and says which method was used and why.
-  - 2c. The analytics engine fails or takes longer than 10 seconds: system shows "analytics is unavailable" with a retry, and the rest of the app keeps working.
-  - 2d. The user's role may not see analytics: system refuses. **[TEAM: decide whether Viewers see analytics.]**
-  - 5a. Nothing is flagged: system says so plainly.
-  - 6a. The flagged transaction was reversed since the page loaded: system removes it from the list on refresh.
-  - Alternate: the forecast was refreshed in the background after a ledger change (UC-19), so the page opens immediately from the cached result.
-- **Touches:** database (accounts, transactions, entries, review flags), analytics engine (Python subprocess), authentication and sessions, authorization (roles), third-party CDN (ECharts)
-- **Related workflow:** WF-10a (chosen), WF-10b (alternative)
-- **Features:** F-02
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
-
-> Note for the team: step 6 (mark reviewed) is described in the README but not built. `analytics.go` currently hardcodes organization 1 "until auth exists".
-
-### 2.3 Other use cases
-
-> DRAFT. Shorter, same template.
+### 2.2 Use case details
 
 #### UC-01: Sign up and create an organization
 
-- **Actor:** Owner
-- **User story:** As a business owner, I want to create an account and my organization so that I can start keeping books in Summa.
+- **Actor:** Visitor / Owner · **Status:** Core
+- **User story:** As Visitor / Owner, I want to create an account and basic organization so I can begin recording activity.
 - **Main success scenario:**
-  1. Visitor opens the sign-up page.
-  2. System shows a form for name, email, password, and organization name.
-  3. Visitor submits the form.
-  4. System creates the user, the organization with a starter chart of accounts, and a session, then opens the dashboard.
-- **Exceptions and alternates:**
-  - 3a. Email already registered: system says so and offers log in or password reset.
-  - 3b. Password shorter than 12 or longer than 128 characters: system explains the rule (limits already defined in `internal/security`).
-  - 3c. Invalid email or empty organization name: system marks the field.
-  - Alternate: sign up through an external provider (UC-16).
-- **Touches:** database (users, organizations, accounts), authentication (Argon2id password hashing), sessions (NATS KV)
-- **Related workflow:** WF-01a
-- **Features:** F-03, F-06
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens sign-up.
+  2. System shows credentials and organization setup.
+  3. Actor submits identity and organization name.
+  4. System creates identity, organization, starter chart, owner membership and session atomically.
+- **Exceptions and alternatives:** Invalid or duplicate identity: explain and keep non-secret fields. Failure during setup: roll back; retry safely. Invitation acceptance uses UC-05.
+- **Touches:** identity, database.
+- **Related workflow:** WF-01a. **Features:** F-03, F-06, F-18.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-02: Log in and log out
 
-- **Actor:** Owner, Editor, Viewer
-- **User story:** As a member, I want to log in and out so that only my team can see our books.
+- **Actor:** Owner, Editor, Viewer · **Status:** Core
+- **User story:** As Owner, Editor, Viewer, I want to enter and leave my account safely.
 - **Main success scenario:**
-  1. User opens the login page and enters email and password.
-  2. System verifies the password, creates a session, sets the session cookie, and opens the dashboard.
-  3. Later, user chooses "Log out".
-  4. System deletes the session and returns to the login page.
-- **Exceptions and alternates:**
-  - 2a. Wrong email or password: system shows one generic message that does not reveal which was wrong.
-  - 2b. Repeated failures: system slows or temporarily blocks further attempts. **[TEAM: decide the limit.]**
-  - 2c. User opened a protected page while logged out: after login the system returns them to that page.
-- **Touches:** database (users), authentication, sessions (NATS KV)
-- **Related workflow:** WF-02a
-- **Features:** F-03
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens sign-in.
+  2. System shows sign-in form.
+  3. Actor submits credentials or chooses sign-out.
+  4. System starts or invalidates the session and shows the appropriate destination.
+- **Exceptions and alternatives:** Invalid credentials: generic error and throttling. Expired or revoked session: sign in again. Avoid exposing whether an account exists.
+- **Touches:** identity, sessions, database.
+- **Related workflow:** WF-02a. **Features:** F-03.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-03: Manage my account
 
-- **Actor:** Owner, Editor, Viewer
-- **User story:** As a member, I want to change my name, email, and password so that my account stays accurate and secure.
+- **Actor:** Owner, Editor, Viewer · **Status:** Core
+- **User story:** As Owner, Editor, Viewer, I want to maintain my profile and credentials.
 - **Main success scenario:**
-  1. User opens account settings.
-  2. System shows name, email, and a change-password form.
-  3. User edits a field and saves.
-  4. System saves the change and confirms.
-- **Exceptions and alternates:**
-  - 3a. New email already in use: system refuses.
-  - 3b. Changing the password requires the current password; a wrong one is refused.
-  - 4a. After a password change, the user's other sessions are ended.
-- **Touches:** database (users), authentication, sessions (NATS KV)
-- **Related workflow:** WF-03a
-- **Features:** F-03, F-19
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens account settings.
+  2. System shows profile and credential options.
+  3. Actor updates name or changes password with current credential.
+  4. System validates, saves, and confirms the change.
+- **Exceptions and alternatives:** Invalid or stale credentials: reject without modification. Lost session: preserve safe input and sign in again.
+- **Touches:** identity, sessions, database.
+- **Related workflow:** WF-03a. **Features:** F-03, F-19.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-04: Change organization settings
 
-- **Actor:** Owner
-- **User story:** As an owner, I want to set my organization's name and accounting defaults so that documents and reports are correct.
+- **Actor:** Owner · **Status:** Core
+- **User story:** As Owner, I want to configure my organization without changing its history.
 - **Main success scenario:**
-  1. Owner opens Settings.
-  2. System shows organization name and defaults (for example default receivable and revenue accounts, invoice number prefix).
-  3. Owner changes a value and saves.
-  4. System saves it and applies it to new documents.
-- **Exceptions and alternates:**
-  - 1a. An Editor or Viewer opens Settings: system shows it read-only or refuses.
-  - 3a. A default account is of the wrong type: system refuses and explains.
-- **Touches:** database (organizations, accounts), authentication and sessions, authorization (roles)
-- **Related workflow:** WF-04a
-- **Features:** F-19
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens organization settings.
+  2. System shows name and default accounts.
+  3. Actor updates allowed settings and confirms.
+  4. System validates organization scope and persists changes.
+- **Exceptions and alternatives:** Non-owner is denied server-side. Do not silently change the meaning of existing postings; invalid accounts are rejected.
+- **Touches:** authorization, database.
+- **Related workflow:** WF-04a. **Features:** F-06, F-19.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-05: Invite members and assign roles
 
-- **Actor:** Owner
-- **User story:** As an owner, I want to add teammates and control what each can do so that the right people can edit and others can only look.
+- **Actor:** Owner · **Status:** Core
+- **User story:** As Owner, I want to give teammates appropriate access and remove it when needed.
 - **Main success scenario:**
-  1. Owner opens Members.
-  2. System lists current members with their roles.
-  3. Owner invites a person by email and picks a role (Editor or Viewer).
-  4. System creates the invitation and shows it as pending.
-  5. Owner changes a member's role or removes a member.
-  6. System applies the change immediately, including to that member's open sessions.
-- **Exceptions and alternates:**
-  - 3a. The person is already a member: system says so.
-  - 5a. Owner tries to remove or demote the last Owner: system refuses.
-  - 6a. A removed member has the app open: their next action sends them to the login page.
-  - 4a. How the invitation is delivered (email, or a link the owner copies). **[TEAM: decide; email adds a third-party service.]**
-- **Touches:** database (users, organizations, memberships), authentication and sessions (NATS KV, revocation), authorization (roles)
-- **Related workflow:** WF-05a
-- **Features:** F-16
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens members and chooses invite or role change.
+  2. System shows current members and allowed roles.
+  3. Actor invites a person or updates/removes a member.
+  4. System records the change and enforces the new role.
+- **Exceptions and alternatives:** Expired/used invitation: reject; reissue through owner. Cannot remove or demote last owner. Revocation ends active streams and affects subsequent operations. Delivery failure does not grant access.
+- **Touches:** authorization, identity, sessions, database, invitation delivery.
+- **Related workflow:** WF-05a. **Features:** F-03, F-16.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-06: Post a journal entry
+
+- **Actor:** Editor · **Status:** Core · Primary
+- **User story:** As Editor, I want to record a balanced financial event so reports include it.
+- **Main success scenario:**
+  1. Actor opens a new journal draft.
+  2. System shows date, description and debit/credit lines with totals.
+  3. Actor enters valid lines and posts the displayed version.
+  4. System atomically posts balanced entries, marks the document posted and shows the result.
+- **Exceptions and alternatives:** Missing or inactive account, invalid date/amount or unbalanced lines: explain and retain draft. Stale version: refresh and review. Double submit or lost response: use the same operation key and return the same result. Transaction failure rolls back. Reversal is UC-18.
+- **Touches:** authorization, ledger, database, messaging.
+- **Related workflow:** WF-06a, WF-06b. **Features:** F-01, F-18, F-10.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-07: Edit the books together in real time
+
+- **Actor:** Editors A and B · **Status:** Core · Primary
+- **User story:** As Editors A and B, I want to work on the same draft and see each other’s changes.
+- **Main success scenario:**
+  1. Actor both open the same draft invoice or journal entry.
+  2. System shows saved state, collaborators and connection status.
+  3. Actor A types in a draft text field while B watches or works elsewhere in the same record.
+  4. System shares changes and presence with authorized collaborators and indicates when changes are durably saved. Both can review the saved version before posting. Visibility during typing is proposed; the interaction is not yet decided.
+- **Exceptions and alternatives:** If two people edit the same field concurrently, the specific interaction remains a team design decision; the first slice must preserve both inputs and offer an understandable resolution rather than silently lose one. Different-field edits must not overwrite each other. While disconnected, show unsaved/disconnected status, preserve local input where feasible, and reconcile on reconnect. Undo of a draft edit is a proposed interaction; it must not silently erase another person’s later work. Posted records become read-only and are corrected through linked entries.
+- **Touches:** authorization, database, messaging, live stream.
+- **Related workflow:** WF-07a, WF-07b. **Features:** F-10, F-01, F-16, F-37 (Advanced candidate).
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-08: Invoice a customer and record payment
+
+- **Actor:** Editor · **Status:** Core · Primary
+- **User story:** As Editor, I want to bill a customer and track what remains owed.
+- **Main success scenario:**
+  1. Actor creates an invoice draft for a customer.
+  2. System shows lines, due date, total and live status.
+  3. Actor posts the reviewed invoice, then records a partial or full payment.
+  4. System posts debit AR / credit revenue, then debit cash / credit AR, and displays the outstanding amount.
+- **Exceptions and alternatives:** Missing customer, account, date or invalid amount: retain and explain. Stale invoice, duplicate post or simultaneous payment: reject or return prior result without duplicate effects. Reject overpayment for this scope. Payment failure is atomic; no external payment is charged. Invoice delivery is a separate decision.
+- **Touches:** authorization, ledger, database, messaging.
+- **Related workflow:** WF-08a, WF-08b. **Features:** F-04, F-01, F-12, F-10, F-37 (Advanced candidate).
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-09: Trace a change on the timeline
+
+- **Actor:** Owner, Editor, Viewer · **Status:** Core · Primary
+- **User story:** As Owner, Editor, Viewer, I want to understand financial activity and corrections over time.
+- **Main success scenario:**
+  1. Actor opens the timeline.
+  2. System shows authorized, dated activity and links to source records.
+  3. Actor filters or selects an event.
+  4. System shows its available details, actor, time and linked original/correction.
+- **Exceptions and alternatives:** No activity or matching filter: explain and clear filters. Missing or unavailable historical detail: label it, never invent it. If live updates stop, show stale status and reload authoritative history. Full replay, diff, branching and undo behavior remain open with Graham.
+- **Touches:** authorization, history, database, messaging.
+- **Related workflow:** WF-09a, WF-09b. **Features:** F-11, F-01, F-33.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-10: Review the cash forecast and flagged items
+
+- **Actor:** Owner, Editor, Viewer · **Status:** Core baseline; enhancements conditional
+- **User story:** As Owner, Editor, Viewer, I want to explore possible cash trends and review suspicious entries.
+- **Main success scenario:**
+  1. Actor opens analytics.
+  2. System shows actuals and, when supported, a clearly labeled estimate.
+  3. Actor reviews the forecast and selects a flagged item.
+  4. System shows basis and links to the underlying transaction.
+- **Exceptions and alternatives:** Insufficient history: explain and show actuals; do not invent a confidence interval. Computation failure or timeout: show unavailable; accounting remains usable. Flag is a suggestion, not a ledger change.
+- **Touches:** authorization, database, analytics engine.
+- **Related workflow:** WF-10a. **Features:** F-02, F-31.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-11: Manage customers
 
-- **Actor:** Editor
-- **User story:** As an editor, I want to keep a list of customers so that I can invoice them without retyping their details.
+- **Actor:** Editor · **Status:** Core
+- **User story:** As Editor, I want to maintain customer details for invoices.
 - **Main success scenario:**
-  1. Editor opens Customers.
-  2. System lists the organization's customers by name.
-  3. Editor adds or edits a customer (name, email).
-  4. System saves it and shows the updated list.
-- **Exceptions and alternates:**
-  - 2a. No customers yet: system shows an empty state with "Add your first customer".
-  - 3a. Name is empty: system marks the field.
-  - 3b. Editor tries to delete a customer that has invoices: system refuses and explains.
-- **Touches:** database (customers), authentication and sessions, authorization (roles)
-- **Related workflow:** WF-11a
-- **Features:** F-12
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens customers and chooses add or edit.
+  2. System shows customer form.
+  3. Actor saves a valid name and optional contact information.
+  4. System stores the organization-scoped record and makes it selectable.
+- **Exceptions and alternatives:** Reject invalid input; preserve historical invoice references. Archive instead of deleting referenced customers.
+- **Touches:** authorization, database.
+- **Related workflow:** WF-11a. **Features:** F-12.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-12: Manage the chart of accounts
 
-- **Actor:** Owner, Editor
-- **User story:** As an editor, I want to add and organize accounts so that entries are recorded in the right place.
+- **Actor:** Owner, Editor · **Status:** Core
+- **User story:** As Owner, Editor, I want to select appropriate accounts for posting.
 - **Main success scenario:**
-  1. User opens Chart of Accounts.
-  2. System lists accounts with type and current balance.
-  3. User adds an account with a name and type (asset, liability, equity, revenue, expense).
-  4. System saves it; it is available immediately in entry forms.
-- **Exceptions and alternates:**
-  - 3a. An account with that name already exists: system refuses.
-  - 3b. User tries to change the type of an account that has entries: system refuses, because the type decides how balances are calculated.
-  - 3c. User tries to delete an account that has entries: system refuses and offers to archive it.
-- **Touches:** database (accounts, entries), authentication and sessions, authorization (roles)
-- **Related workflow:** WF-12a
-- **Features:** F-18, F-01
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens accounts.
+  2. System shows account names, types and status.
+  3. Actor creates or archives an eligible account.
+  4. System validates and makes the change available to forms.
+- **Exceptions and alternatives:** Prevent deletion or type changes that reinterpret posted history. Reject cross-organization references; report account unavailable on stale forms.
+- **Touches:** authorization, database.
+- **Related workflow:** WF-12a. **Features:** F-18, F-01.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-13: View the dashboard
 
-- **Actor:** Owner, Editor, Viewer
-- **User story:** As a member, I want a one-page summary of the books so that I know where things stand today.
+- **Actor:** Owner, Editor, Viewer · **Status:** Core
+- **User story:** As Owner, Editor, Viewer, I want to understand the organization’s financial position at a glance.
 - **Main success scenario:**
-  1. User logs in or chooses Dashboard.
-  2. System shows cash position, receivables, payables, net income, receivables aging, overdue invoices, items needing review, and recent activity, all calculated from the ledger.
-  3. User selects a figure or item.
-  4. System opens the page with the detail behind it.
-- **Exceptions and alternates:**
-  - 2a. A new organization with no entries: system shows zeros and a short "get started" guide, not blank cards.
-  - 2b. Another member posts an entry while the dashboard is open: the affected figures update.
-  - 2c. Analytics is unavailable: the "needs review" card says so; the rest of the dashboard still loads.
-- **Touches:** database (accounts, transactions, entries, invoices, customers), analytics engine, authentication and sessions, NATS and SSE
-- **Related workflow:** WF-13a
-- **Features:** F-15
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens dashboard.
+  2. System shows dated totals and links to their sources.
+  3. Actor chooses a summary.
+  4. System opens the relevant report or record.
+- **Exceptions and alternatives:** Empty books: show a useful empty state. Data failure: identify unavailable figures rather than showing zeros.
+- **Touches:** authorization, database, reporting.
+- **Related workflow:** WF-13a. **Features:** F-15, F-13.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-14: View financial reports
 
-- **Actor:** Owner, Editor, Viewer
-- **User story:** As an owner, I want a balance sheet, income statement, and cash flow view for any period so that I can understand and share the state of the business.
+- **Actor:** Owner, Editor, Viewer · **Status:** Core
+- **User story:** As Owner, Editor, Viewer, I want to understand balances and financial activity for a period.
 - **Main success scenario:**
-  1. User opens Reports and picks a report and a period.
-  2. System calculates the report from ledger entries for that period and shows it.
-  3. User selects a line.
-  4. System shows the entries that make up that amount.
-- **Exceptions and alternates:**
-  - 2a. No entries in the period: system shows the report with zeros and says the period is empty.
-  - 1a. End date before start date: system refuses.
-  - 2b. The balance sheet does not balance: system shows a clear integrity warning (this should never happen; ledger rule 8).
-- **Touches:** database (accounts, transactions, entries), authentication and sessions
-- **Related workflow:** WF-14a
-- **Features:** F-13
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens reports.
+  2. System shows report type and period or as-of date.
+  3. Actor selects income statement, balance sheet or trial balance.
+  4. System calculates from posted entries, shows dates and allows drill-through.
+- **Exceptions and alternatives:** Empty data: show a zero report with dates. Invalid date range: explain. Do not include drafts or duplicate reversal effects. Cash-flow statement is separately scoped in §5.
+- **Touches:** authorization, database, reporting.
+- **Related workflow:** WF-14a. **Features:** F-13, F-01.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-15: Reset a forgotten password
 
-- **Actor:** Owner, Editor, Viewer
-- **User story:** As a member, I want to reset my password so that I can get back in if I forget it.
+- **Actor:** Visitor · **Status:** Core; delivery method undecided
+- **User story:** As Visitor, I want to recover access without an administrator seeing my password.
 - **Main success scenario:**
-  1. User chooses "Forgot password" and enters their email.
-  2. System says that if the email is registered, reset instructions have been sent.
-  3. User opens the reset link and enters a new password.
-  4. System saves the new password, ends the user's other sessions, and opens the login page.
-- **Exceptions and alternates:**
-  - 2a. Email is not registered: system shows the same message, so it does not reveal who has an account.
-  - 3a. The link is expired or already used: system says so and offers a new one.
-  - 3b. New password fails the length rule: system explains.
-  - 2b. How the link is delivered. **[TEAM: decide; email delivery adds a third-party service. A `/auth/reset` route already exists as a stub.]**
-- **Touches:** database (users, reset tokens), authentication, sessions (NATS KV), email service (if chosen)
-- **Related workflow:** WF-15a
-- **Features:** F-03
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor requests account recovery.
+  2. System shows a generic acknowledgement.
+  3. Actor uses a valid short-lived one-time recovery link and sets a new password.
+  4. System consumes the token and invalidates affected sessions.
+- **Exceptions and alternatives:** Invalid, expired or used token: refuse and allow a new request. Delivery unavailable: explain recovery is delayed without disclosing account existence.
+- **Touches:** identity, database, recovery delivery.
+- **Related workflow:** WF-15a. **Features:** F-03.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-16: Sign in with an external provider
 
-- **Actor:** Owner, Editor, Viewer; Identity provider
-- **User story:** As a member, I want to sign in with an account I already have so that I don't need another password.
+- **Actor:** Visitor · **Status:** Optional
+- **User story:** As Visitor, I want to use a trusted identity provider to sign in.
 - **Main success scenario:**
-  1. User chooses "Continue with [provider]" on the login page.
-  2. System sends the user to the provider.
-  3. User approves at the provider.
-  4. Provider returns the user to Summa with proof of identity.
-  5. System verifies it, finds or creates the matching user, creates a session, and opens the dashboard.
-- **Exceptions and alternates:**
-  - 3a. User cancels at the provider: system returns to the login page with a neutral message.
-  - 5a. The response fails verification (state mismatch, bad signature, expired): system refuses and logs it.
-  - 5b. The email matches an existing password account: **[TEAM: decide whether to link automatically or require a password login first.]**
-  - 2a. The provider is unreachable: system says so; password login still works.
-- **Touches:** identity provider (OIDC/OAuth2), database (users), authentication, sessions (NATS KV)
-- **Related workflow:** WF-16a
-- **Features:** F-14
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor chooses external sign-in.
+  2. System redirects to the configured provider.
+  3. Actor authenticates and returns.
+  4. System checks verified identity and begins an authorized session.
+- **Exceptions and alternatives:** Provider unavailable or identity mismatch: refuse safely and offer configured local sign-in; no automatic cross-tenant linking.
+- **Touches:** identity provider, sessions.
+- **Related workflow:** WF-16a. **Features:** F-14.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-17: Expire an idle session
 
-- **Actor:** System
-- **User story:** As the system, I want sessions to end on their own so that an unattended browser cannot be used to read or change the books.
+- **Actor:** System · **Status:** Core
+- **User story:** As System, I want to end an inactive session so unattended access is limited.
 - **Main success scenario:**
-  1. A session reaches its time limit (one hour in the current code).
-  2. System removes the session.
-  3. The user's next request finds no session.
-  4. System sends the user to the login page and, after login, back to where they were.
-- **Exceptions and alternates:**
-  - 3a. The user had unsaved input in a form: **[TEAM: decide whether it is preserved across re-login.]**
-  - 3b. The user has a live stream open (journal, timeline): the stream ends and the page shows "session expired".
-  - 1a. Whether activity extends the session (sliding expiry) or not. **[TEAM: decide.]**
-- **Touches:** sessions (NATS KV with per-key TTL), authentication
-- **Related workflow:** WF-17a
-- **Features:** F-03
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor detects expiry or revocation.
+  2. System invalidates the session.
+  3. Actor receives another request or active stream heartbeat.
+  4. System denies further access and ends the stream.
+- **Exceptions and alternatives:** A user editing sees an expiry message; unsaved local input is not claimed saved and is protected from other users on shared devices.
+- **Touches:** sessions, authorization.
+- **Related workflow:** WF-17a. **Features:** F-03.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-18: Reverse a posted transaction
 
-- **Actor:** Editor
-- **User story:** As an editor, I want to undo a mistaken entry without erasing history so that the books are correct and still auditable.
+- **Actor:** Editor · **Status:** Core
+- **User story:** As Editor, I want to correct a posted mistake without erasing history.
 - **Main success scenario:**
-  1. Editor opens a posted transaction and chooses "Reverse".
-  2. System shows the reversing entry it will post (same accounts, debits and credits swapped) and asks for a reason.
-  3. Editor confirms.
-  4. System posts the reversal, links it to the original, and shows both in the journal and timeline.
-- **Exceptions and alternates:**
-  - 1a. The transaction was already reversed: system says so and links to the reversal.
-  - 1b. The transaction belongs to a posted invoice: system explains the effect on the invoice before reversing.
-  - 3a. The reversal date falls in a locked month: system refuses (UC-22).
-- **Touches:** database (transactions, entries, invoices), authentication and sessions, authorization (roles), NATS and SSE
-- **Related workflow:** WF-18a
-- **Features:** F-01, F-11
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor opens a posted entry and selects correction.
+  2. System shows source, financial impact and reason field.
+  3. Actor confirms an allowed reversal with date and reason.
+  4. System posts equal and opposite lines linked to the original, retaining both.
+- **Exceptions and alternatives:** Already reversed or concurrent reversal: prevent a duplicate. Paid or allocated source documents: block unsafe reversal and explain required payment correction first. Closed-period behavior awaits UC-22; do not change the original.
+- **Touches:** authorization, ledger, database, messaging.
+- **Related workflow:** WF-18a. **Features:** F-01, F-11.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 #### UC-19: Refresh analytics after the ledger changes
 
-- **Actor:** System
-- **User story:** As the system, I want to recompute the forecast when cash entries change so that the analytics page opens quickly and is never stale.
+- **Actor:** System · **Status:** Core baseline; refresh strategy undecided
+- **User story:** As System, I want to keep the analysis reasonably current.
 - **Main success scenario:**
-  1. A transaction touching the Cash account is posted.
-  2. System schedules an analytics run for that organization.
-  3. System runs the engine and stores the result.
-  4. The next visit to Analytics or the dashboard uses the stored result.
-- **Exceptions and alternates:**
-  - 2a. Many entries are posted in quick succession: system runs once after they settle, not once per entry.
-  - 3a. The run fails or times out: system keeps the previous result, marks it with its age, and retries later.
-- **Touches:** NATS (ledger change events), analytics engine (Python subprocess), database (accounts, transactions, entries, cached results), background job
-- **Related workflow:** WF-19a
-- **Features:** F-02
-- **Prepared by / reviewed by:** [TEAM] / [TEAM]
+  1. Actor detects or requests an analysis refresh.
+  2. System reads a consistent authorized snapshot.
+  3. Actor computes or retrieves a result.
+  4. System shows its as-of time and calculation status.
+- **Exceptions and alternatives:** If messaging fails or job retries, stale results are labeled; a later refresh reads the ledger. Duplicate messages do not alter financial records.
+- **Touches:** database, analytics engine, messaging.
+- **Related workflow:** WF-19a. **Features:** F-02, F-31.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
-> **[TEAM: write UC-20, UC-21, UC-22 if they stay in scope, or move them to 2.4.]** Bills and period locks exist on an unmerged branch (commit `acbd28f`); Excel/CSV import is listed as a semester goal on slide 8.
+#### UC-20: Record a vendor bill and pay it
 
-### 2.4 Out of scope and retired use cases
+- **Actor:** Editor · **Status:** Core · Primary
+- **User story:** As Editor, I want to track what the business owes and record payment.
+- **Main success scenario:**
+  1. Actor creates a bill for a vendor.
+  2. System shows bill date, expense account, amount and due date.
+  3. Actor posts the bill, then records a partial or full payment.
+  4. System posts debit expense / credit AP, then debit AP / credit cash, showing remaining payable.
+- **Exceptions and alternatives:** Missing vendor, duplicate vendor invoice reference, invalid amount or account: explain and retain draft. Overpayment is rejected for this scope. Simultaneous payments cannot exceed balance. Failed or repeated submission has at most one financial effect. No money is sent externally.
+- **Touches:** authorization, ledger, database, messaging.
+- **Related workflow:** WF-20a, WF-20b. **Features:** F-17, F-01, F-34.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
-> **[TEAM: move anything here that you are deliberately not building, with a reason.]** Candidates the sidebar currently links to but nothing implements: Vendors, Help.
+#### UC-21: Import transactions from Excel / CSV
 
-| ID | Title | Status       | Reason |
-|----|-------|--------------|--------|
-|    |       | Out of scope |        |
+- **Status:** Deferred and not part of the proposed semester commitment. This stable ID is retained from Graham's draft; no workflow, file format, acceptance criteria or owner is prescribed here. If the team later chooses to pursue import, it should define the use case and workflow first. **Feature ID:** F-30 reserved. Basic organization creation and starter accounts remain in UC-01 and UC-12.
 
----
+#### UC-22: Close and lock a month
+
+- **Actor:** Owner · **Status:** Optional / team decision
+- **User story:** As Owner, I want to protect a reviewed period from accidental backdating.
+- **Main success scenario:**
+  1. Actor opens period controls.
+  2. System shows current cutoff and affected period.
+  3. Actor confirms a cutoff or an authorized reopening.
+  4. System records the action and enforces the chosen policy on all posting paths.
+- **Exceptions and alternatives:** Reopening and correction rules require accountant review. Until implemented there is no claim that periods are locked. Reject unauthorized attempts.
+- **Touches:** authorization, database, ledger.
+- **Related workflow:** WF-22a. **Features:** F-20.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-23: Record direct income or expense
+
+- **Actor:** Editor · **Status:** Core
+- **User story:** As Editor, I want to record a cash receipt or expense without creating an invoice or bill.
+- **Main success scenario:**
+  1. Actor chooses direct income or expense.
+  2. System shows date, cash account, category, amount and description.
+  3. Actor submits a valid reviewed transaction.
+  4. System posts cash/revenue or expense/cash balanced entries and links the source.
+- **Exceptions and alternatives:** Invalid or inactive account or zero amount: preserve input. Duplicate retry returns the original result. Transfers and owner contributions are not income or expenses; use a journal entry.
+- **Touches:** authorization, ledger, database, messaging.
+- **Related workflow:** WF-23a. **Features:** F-35, F-01.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-24: Manage vendors
+
+- **Actor:** Editor · **Status:** Core
+- **User story:** As Editor, I want to identify suppliers on bills.
+- **Main success scenario:**
+  1. Actor opens vendors and chooses add or edit.
+  2. System shows vendor name and optional contact fields.
+  3. Actor saves a valid vendor.
+  4. System stores the scoped record for bill selection.
+- **Exceptions and alternatives:** Reject invalid input or cross-organization access. Archive referenced vendors; do not erase bill history.
+- **Touches:** authorization, database.
+- **Related workflow:** WF-24a. **Features:** F-34.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-25: Export accounting data
+
+- **Actor:** Owner, Editor, Viewer · **Status:** Core
+- **User story:** As Owner, Editor, Viewer, I want to take an authorized copy of the books for review or portability.
+- **Main success scenario:**
+  1. Actor opens export.
+  2. System shows report or transaction export and date range.
+  3. Actor requests a permitted CSV export.
+  4. System returns the scoped file with explicit dates, headers and values.
+- **Exceptions and alternatives:** Empty result produces headers with an explanation. Denied access or failure produces no partial leaked file. Escape spreadsheet-formula prefixes in untrusted text; export is not a complete backup.
+- **Touches:** authorization, reporting, database.
+- **Related workflow:** WF-25a. **Features:** F-36, F-13.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-26: Read data through MCP
+
+- **Actor:** Authorized external client · **Status:** Optional stretch
+- **User story:** As Authorized external client, I want to retrieve permitted accounting information with a software client.
+- **Main success scenario:**
+  1. Actor authenticates to the read-only interface.
+  2. System advertises only allowed read operations.
+  3. Actor requests bounded organization-scoped posted records or reports.
+  4. System returns authorized results with pagination and dates.
+- **Exceptions and alternatives:** Invalid/expired credential or wrong tenant: reject. No mutation tools; rate-limit and avoid logging financial payloads. Exact transport and delegated authorization are unresolved.
+- **Touches:** identity, authorization, database, MCP adapter.
+- **Related workflow:** WF-26a. **Features:** F-32.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
+
+#### UC-27: Connect a bank account and retrieve transactions
+
+- **Actor:** Owner or an authorized Editor; subject to role permissions · **Status:** Planned; provider and scope undecided.
+- **User story:** As a business user, I want to connect an account and view its transactions so I can compare bank activity with the books.
+- **Main success scenario:**
+  1. User opens bank connections and chooses to connect an account.
+  2. System starts the selected provider's authorized connection flow.
+  3. User completes authorization and selects permitted accounts.
+  4. System records the connection for the organization and retrieves available transactions for review.
+- **Exceptions and alternatives:** If the user cancels, authorization fails, the connection expires, or the provider is unavailable, show a clear status and allow retry or reconnection. Existing books remain accessible. Avoid duplicate imported records. Imported transactions are not automatically posted to the ledger; matching and reconciliation scope remain open.
+- **Touches:** authorization, bank connection provider, database.
+- **Related workflow:** WF-27a. **Features:** F-38, F-03, F-06.
+- **Prepared by / reviewed by:** Summa team (AI-assisted) / Ryan Phillips, Graham Taggart, Sawyer Evans and David Kendall (team document review).
 
 ## 3. Workflows
 
-### 3.1 Conventions
+**Visual screen sketches:** [Open the Summa workflow wireframes PDF](summa-workflow-wireframes-updated.pdf). The PDF illustrates active use cases, two workflows for each of the five primary use cases, and example error, loading, empty, and interrupted states. Screen labels use the same workflow IDs and step numbers as this section. UC-21 remains deferred. WF-27a appears on page 37. The PDF contains AI-assisted workflow sketches; it does not imply that the illustrated screens are already implemented.
 
-> DRAFT, read from `views/summa_shell.templ` and the CSS.
+### 3.1 Sketch conventions
 
-- **Navigation:** Fixed left sidebar on every signed-in page, grouped as Workspace, Money in, Money out, Accounting, with Settings and Help at the bottom. On narrow screens the sidebar becomes a header with a menu button that opens the same links. The Summa wordmark always returns to the Dashboard.
-- **Page header:** Every page starts with a small section label, the page title, and a one-line description.
-- **Terminology:** "General Journal" (not "ledger page"), "Timeline" for change history, "entry" for one debit or credit line, "transaction" for a balanced group of entries, "post" for saving to the ledger, "Needs attention" / "Needs review" for flagged items. **[TEAM: pick one of the last two and use it everywhere.]**
-- **Layout patterns:** Content in cards on a light background; tables for lists; amounts right-aligned. **[TEAM: where the primary action button goes, and how errors are shown (inline under the field vs. a banner).]**
-- **Editing pattern:** Double-click a cell to edit in place; Save and Cancel appear with the edit. Changes from others flash briefly.
-- **Platforms:** Web only, responsive down to phone width.
+The visual wireframes linked above and the compact workflow summaries below are design artifacts, not screenshots or claims of implementation. Each column describes a screen or state. Numbers correspond to the numbered steps in §2.2; reads (R) and writes (W) name user-visible data, not implementation calls. Navigation is consistent: **Dashboard · Journal · Invoices · Bills · Accounts · Reports · Timeline · Settings**. Browser Back returns to the previous screen; closing a dirty draft prompts the user. All mutation screens show save/post status. Exact labels are proposals. "Chosen" means recommended for review, not approved.
 
-### 3.2 Primary workflows
+### 3.2 Primary workflows: alternatives and unhappy paths
 
-> The tables below are DRAFT and describe screens that exist today or follow directly from the use case. **[TEAM: add the sketch or screenshot for each, and the click counts.]**
+#### WF-06a: Recommended · UC-06
 
-#### WF-06a: Post a journal entry from the General Journal (chosen) — for UC-06
-
-![WF-06a sketch]([TEAM: path-or-url-to-photo])
-
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1. General Journal | 1 | Chooses "New entry" | transactions, entries, accounts | none |
-| 2. Entry form (in place, above the journal) | 2-5 | Enters date, description, lines; watches totals; chooses "Post" | accounts | none until Post |
-| 3. General Journal with the new entry on top | 6-7 | Sees the entry appear | transactions, entries | transactions, entries; change event |
-
-**Step count:** [TEAM: N screens, N clicks/taps to complete]
-
-**Unhappy paths:**
-
-| Exception | Screen or message shown | Sketch |
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
 |---|---|---|
-| 5a. Debits and credits differ | Totals row turns red with the difference; Post is disabled | ![]([TEAM]) |
-| 5b. Fewer than two lines | Message under the lines | ![]([TEAM]) |
-| 5c. Invalid amount | Field marked, message under it | ![]([TEAM]) |
-| 6a. Save failed | Banner with Retry; form unchanged | ![]([TEAM]) |
-| 6b. Offline / lost connection | "Reconnecting" indicator; Post disabled until back | ![]([TEAM]) |
-| Empty state (no entries yet) | Explanation and "Post your first entry" | ![]([TEAM]) |
-| Loading state | [TEAM] | ![]([TEAM]) |
+| Journal list · New entry | Draft: date, description, account / debit / credit lines; live totals; Save · Post | Posted entry: reference and balanced lines; Reverse |
 
-#### WF-06b: [TEAM: title] (alternative) — for UC-06
+**Reads/writes:** Read authorized current records and status at steps 1–2; step 3 submits the user action; step 4 reads the accepted result. Only confirmed state-changing actions write. **Unhappy path:** Unbalanced: show difference and preserve lines; missing account: offer account setup without losing form. Concurrent post: show current version. Lost response: show pending/lookup before retry.
 
-> Idea to sketch: a guided form for non-accountants ("I paid rent", "I made a sale") that asks plain questions and builds the debit and credit lines for them. Compare its step count and error rate against the raw entry form.
+#### WF-06b: Alternative · UC-06
 
-![WF-06b sketch]([TEAM])
-
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
-
-**Step count:** [TEAM]
-
-**Why we chose WF-06a over WF-06b:** [TEAM: compare step counts, discoverability, how each handles failure, user needs]
-
-#### WF-07a: Edit in place with live updates (chosen) — for UC-07
-
-> This is the existing `/demo` General Journal. A screenshot of two browsers side by side works as the sketch.
-
-![WF-07a sketch]([TEAM])
-
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1. General Journal (view mode), "N online" shown | 1-2 | Opens the page | journal state; presence count | presence count |
-| 2. General Journal (edit mode) | 3 | Double-clicks a cell, types, chooses Save | journal state | changed cells only; history revision |
-| 3. General Journal (view mode) on every browser | 4-6 | Sees the changed cell flash and totals update | pushed update | none |
-
-**Step count:** [TEAM]
-
-**Unhappy paths:**
-
-| Exception | Screen or message shown | Sketch |
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
 |---|---|---|
-| 3a. Same cell edited by two people | [TEAM: final value shown to both; whether the second editor is warned] | ![]([TEAM]) |
-| 4a. Edit rejected (unbalanced) | Cell returns to previous value with a message | ![]([TEAM]) |
-| 5a. Offline / lost connection | "Reconnecting" indicator; edits disabled | ![]([TEAM]) |
-| 5b. Session expired | "Session expired" then login | ![]([TEAM]) |
-| 2a. Viewer role | No edit mode on double-click | ![]([TEAM]) |
+| Dashboard · New entry | Guided entry: choose purpose, account and amounts | Preview debits/credits · Post · confirmation |
 
-#### WF-07b: [TEAM: title] (alternative) — for UC-07
+**Trade-off:** List-to-form is about 3 decisions after navigation; guided form adds a classification step but may help novices. Recommend the direct journal for experienced users, with explanatory preview.
 
-> Idea to sketch: row locking. Opening an entry for edit shows "Ryan is editing" to everyone else and blocks their edits until he saves or cancels. More steps and waiting, but no conflicting edits.
+#### WF-07a: Recommended · UC-07
 
-**Why we chose WF-07a over WF-07b:** [TEAM]
-
-#### WF-08a: Invoice from the Invoices list (chosen) — for UC-08
-
-![WF-08a sketch]([TEAM])
-
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1. Invoices list | 1 | Chooses "New invoice" | invoices, customers | none |
-| 2. Invoice draft | 2-5 | Picks customer, dates, adds lines, chooses "Post invoice" | customers, next invoice number | invoices, invoice_lines |
-| 3. Posted invoice | 6 | Sees the posted invoice with its total and balance due | invoices, invoice_lines | transactions, entries, invoice posted link |
-| 4. Record payment (on the invoice) | 7-8 | Enters amount and date, confirms | invoice balance, accounts | transactions, entries |
-
-**Step count:** [TEAM]
-
-**Unhappy paths:**
-
-| Exception | Screen or message shown | Sketch |
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
 |---|---|---|
-| 3b. Invalid quantity or price | Line marked, message under it | ![]([TEAM]) |
-| 5a. No lines / zero total | "Add at least one line" and Post disabled | ![]([TEAM]) |
-| 5b. Duplicate invoice number | Message with the next free number | ![]([TEAM]) |
-| 5c. Already posted by someone else | Posted invoice shown with a notice | ![]([TEAM]) |
-| 7a. Overpayment | [TEAM] | ![]([TEAM]) |
-| Empty state (no invoices) | Explanation and "Create your first invoice" | ![]([TEAM]) |
-| Offline / lost connection | [TEAM] | ![]([TEAM]) |
+| Draft list · Open | Shared draft: text appears in the other browser while typing; presence badges and saving indicator | Saved state confirmed; Post opens a versioned review |
 
-#### WF-08b: [TEAM: title] (alternative) — for UC-08
+**Reads/writes:** Steps 1–2 read the current draft and presence. Step 3 streams or frequently autosaves text changes while typing; the interface distinguishes visible in-progress edits from durably saved changes. Step 4 reviews the saved version. **Unhappy path:** Preserve both users’ inputs and surface a same-field collision; exact resolution is open. Different fields do not overwrite each other. Offline: retain input locally when feasible, mark unsaved; reconnect reconciles before retry. Presence is approximate and expires.
 
-> Idea to sketch: start from the customer ("Customers > Acme > New invoice") so the customer is already chosen, or start from the dashboard's "New" button.
+#### WF-07b: Alternative · UC-07
 
-**Why we chose WF-08a over WF-08b:** [TEAM]
-
-#### WF-09a: Timeline as a live list (chosen) — for UC-09
-
-> The existing `/timeline` page covers screens 1 and the live update. Filtering and the detail view are not built.
-
-![WF-09a sketch]([TEAM])
-
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1. Timeline | 1-2, 7 | Opens the page; watches new changes arrive | change history | none |
-| 2. Timeline with filters applied | 3-4 | Picks date range, account, or person | change history | none |
-| 3. Change detail | 5-6 | Selects a change; reads before and after | change history, transactions, entries | none |
-
-**Step count:** [TEAM]
-
-**Unhappy paths:**
-
-| Exception | Screen or message shown | Sketch |
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
 |---|---|---|
-| 2a. No changes yet | Empty state | ![]([TEAM]) |
-| 4a. Filter matches nothing | "No changes match" with "Clear filters" | ![]([TEAM]) |
-| 7a. Offline / lost connection | "Reconnecting" indicator | ![]([TEAM]) |
-| Loading a long history | [TEAM] | ![]([TEAM]) |
+| Draft list · Open | Split view: live text while typing, activity and editable field indicators | Review merged changes · Post |
 
-#### WF-09b: [TEAM: title] (alternative) — for UC-09
+**Trade-off:** In-place editing uses one workspace; split view makes activity more visible but uses space. These are design alternatives, not an agreed interaction. Ryan suggested considering a same-field lock; the team will decide how it behaves.
 
-> Idea to sketch: a scrubber on the General Journal itself. Dragging it back shows the journal as it was at that moment (the demo page already has a "Play" control).
+#### WF-08a: Recommended · UC-08
 
-**Why we chose WF-09a over WF-09b:** [TEAM]
-
-#### WF-10a: Analytics page (chosen) — for UC-10
-
-> The existing `/analytics` page covers screens 1 and 2.
-
-![WF-10a sketch]([TEAM])
-
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1. Analytics: summary, projected cash chart, where cash moved | 1-2 | Opens the page | cash entries, forecast result | none |
-| 2. Same page, chart toggled | 3-4 | Switches between "Cash balance" and "Daily cash flow" | forecast result | none |
-| 3. "Needs attention" table | 5-7 | Reads reasons; marks an item reviewed | flagged items | review flag (never the ledger) |
-
-**Step count:** [TEAM]
-
-**Unhappy paths:**
-
-| Exception | Screen or message shown | Sketch |
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
 |---|---|---|
-| 2a. No cash entries | Empty state explaining what to record first | ![]([TEAM]) |
-| 2b. Too little history | Note naming the simpler method in use | ![]([TEAM]) |
-| 2c. Engine failed or timed out | "Analytics is unavailable" with Retry | ![]([TEAM]) |
-| 5a. Nothing flagged | "Nothing needs attention" | ![]([TEAM]) |
-| Loading state | [TEAM] | ![]([TEAM]) |
+| Invoices · New | Invoice draft: customer, date, due date, lines, total; collaborators; Save · Post | Posted invoice: balance, payment history · Record payment |
 
-#### WF-10b: [TEAM: title] (alternative) — for UC-10
+**Reads/writes:** Read authorized current records and status at steps 1–2; step 3 submits the user action; step 4 reads the accepted result. Only confirmed state-changing actions write. **Unhappy path:** Zero total or missing customer: field error; stale draft: review current version. Duplicate post/payment: show existing result. Partial payment updates balance; excess is rejected. Lost response: lookup using the same operation key.
 
-> Idea to sketch: no separate page. The forecast and flagged items live on the dashboard cards, and each flag links straight to its transaction.
+#### WF-08b: Alternative · UC-08
 
-**Why we chose WF-10a over WF-10b:** [TEAM]
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
+|---|---|---|
+| Customer · New invoice | Guided invoice: customer preselected, lines and review | Post · record payment from customer account |
 
-### 3.3 Other workflows
+**Trade-off:** Starting from invoices is discoverable; customer context saves one selection for repeat billing. Recommend both entry points sharing one editor; no duplicate workflow engine.
 
-> **[TEAM: one sketch and table for each of WF-01a through WF-05a and WF-11a through WF-19a.]** The Dashboard (WF-13a) already exists and can be a screenshot. Template:
+#### WF-09a: Recommended · UC-09
 
-#### WF-01a: [Title] — for UC-01
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
+|---|---|---|
+| Timeline · filters | Activity list: time, actor, record, action; paged | Event detail: available context and linked original/correction |
 
-![WF-01a sketch]([TEAM])
+**Reads/writes:** Read authorized current records and status at steps 1–2; step 3 submits the user action; step 4 reads the accepted result. Only confirmed state-changing actions write. **Unhappy path:** No events or no matches: clear filters. Missing old actor or before-value: say unavailable. Reconnect: fetch current page and deduplicate; never pretend missing history exists.
 
-| Screen | UC step | What the user does | Reads | Writes |
-|---|---|---|---|---|
-| 1 | | | | |
+#### WF-09b: Alternative · UC-09
 
-### 3.4 High-fidelity mockups (optional)
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
+|---|---|---|
+| Record detail · View history | Record-scoped history with timeline context | Select linked event or compare when supported |
 
-> Must match the chosen workflow and its step numbering. Label AI-generated ones.
+**Trade-off:** Global timeline supports exploration; record history is faster when starting from a specific error. Recommend both access points to a common history. Rich historical comparison remains Graham’s design question.
 
-| Workflow | Screen | Image | AI-generated? |
-|---|---|---|---|
-| | | | |
+#### WF-20a: Recommended · UC-20
 
----
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
+|---|---|---|
+| Bills · New | Bill draft: vendor, invoice reference, date, due date, expense account, total | Posted bill: payable balance · Record payment |
+
+**Reads/writes:** Read authorized current records and status at steps 1–2; step 3 submits the user action; step 4 reads the accepted result. Only confirmed state-changing actions write. **Unhappy path:** Duplicate reference: warn or reject according to documented policy; concurrent partial payments serialize and cannot exceed remaining payable. Offline, stale, or retry: show status, preserve input, prevent duplicate posting.
+
+#### WF-20b: Alternative · UC-20
+
+| 1–2 · Entry / read | 3 · Edit / action | 4 · Result / read |
+|---|---|---|
+| Vendor · New bill | Guided bill with vendor preselected and expense line | Post · record payment from vendor account |
+
+**Trade-off:** Bill list gives one common queue; vendor entry saves a selection. Recommend shared editor, one expense line minimum; multi-line support only if capacity permits.
+
+### 3.3 Supporting workflow sketches
+
+Each active supporting sketch is one screen sequence; UC-21 remains a reserved, deferred identifier. Read/write annotations are specific to the associated action in §2; errors retain input where safe and return to the same screen. Optional workflows describe a possible future path, not an implementation commitment.
+
+#### WF-01a: Sign up and create an organization · UC-01
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows credentials and organization setup (R) | Submits identity and organization name | Creates identity, organization, starter chart, owner membership and session atomically (R, W) |
+
+**Failure / alternate:** Invalid or duplicate identity: explain and keep non-secret fields. Failure during setup: roll back; retry safely. Invitation acceptance uses UC-05.
+
+#### WF-02a: Log in and log out · UC-02
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows sign-in form (R) | Submits credentials or chooses sign-out | Starts or invalidates the session and shows the appropriate destination (R, W) |
+
+**Failure / alternate:** Invalid credentials: generic error and throttling. Expired or revoked session: sign in again. Avoid exposing whether an account exists.
+
+#### WF-03a: Manage my account · UC-03
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows profile and credential options (R) | Updates name or changes password with current credential | Validates, saves, and confirms the change (R, W) |
+
+**Failure / alternate:** Invalid or stale credentials: reject without modification. Lost session: preserve safe input and sign in again.
+
+#### WF-04a: Change organization settings · UC-04
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows name and default accounts (R) | Updates allowed settings and confirms | Validates organization scope and persists changes (R, W) |
+
+**Failure / alternate:** Non-owner is denied server-side. Do not silently change the meaning of existing postings; invalid accounts are rejected.
+
+#### WF-05a: Invite members and assign roles · UC-05
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows current members and allowed roles (R) | Invites a person or updates/removes a member | Records the change and enforces the new role (R, W) |
+
+**Failure / alternate:** Expired/used invitation: reject; reissue through owner. Cannot remove or demote last owner. Revocation ends active streams and affects subsequent operations. Delivery failure does not grant access.
+
+#### WF-10a: Review the cash forecast and flagged items · UC-10
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows actuals and, when supported, a clearly labeled estimate (R) | Reviews the forecast and selects a flagged item | Shows basis and links to the underlying transaction (R) |
+
+**Failure / alternate:** Insufficient history: explain and show actuals; do not invent a confidence interval. Computation failure or timeout: show unavailable; accounting remains usable. Flag is a suggestion, not a ledger change.
+
+#### WF-11a: Manage customers · UC-11
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows customer form (R) | Saves a valid name and optional contact information | Stores the organization-scoped record and makes it selectable (R, W) |
+
+**Failure / alternate:** Reject invalid input; preserve historical invoice references. Archive instead of deleting referenced customers.
+
+#### WF-12a: Manage the chart of accounts · UC-12
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows account names, types and status (R) | Creates or archives an eligible account | Validates and makes the change available to forms (R, W) |
+
+**Failure / alternate:** Prevent deletion or type changes that reinterpret posted history. Reject cross-organization references; report account unavailable on stale forms.
+
+#### WF-13a: View the dashboard · UC-13
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows dated totals and links to their sources (R) | Chooses a summary | Opens the relevant report or record (R) |
+
+**Failure / alternate:** Empty books: show a useful empty state. Data failure: identify unavailable figures rather than showing zeros.
+
+#### WF-14a: View financial reports · UC-14
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows report type and period or as-of date (R) | Selects income statement, balance sheet or trial balance | Calculates from posted entries, shows dates and allows drill-through (R) |
+
+**Failure / alternate:** Empty data: show a zero report with dates. Invalid date range: explain. Do not include drafts or duplicate reversal effects. Cash-flow statement is separately scoped in §5.
+
+#### WF-15a: Reset a forgotten password · UC-15
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows a generic acknowledgement (R) | Uses a valid short-lived one-time recovery link and sets a new password | Consumes the token and invalidates affected sessions (R, W) |
+
+**Failure / alternate:** Invalid, expired or used token: refuse and allow a new request. Delivery unavailable: explain recovery is delayed without disclosing account existence.
+
+#### WF-16a: Sign in with an external provider · UC-16
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Redirects to the configured provider (R) | Authenticates and returns | Checks verified identity and begins an authorized session (R) |
+
+**Failure / alternate:** Provider unavailable or identity mismatch: refuse safely and offer configured local sign-in; no automatic cross-tenant linking.
+
+#### WF-17a: Expire an idle session · UC-17
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Invalidates the session (R) | Receives another request or active stream heartbeat | Denies further access and ends the stream (R, W) |
+
+**Failure / alternate:** A user editing sees an expiry message; unsaved local input is not claimed saved and is protected from other users on shared devices.
+
+#### WF-18a: Reverse a posted transaction · UC-18
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows source, financial impact and reason field (R) | Confirms an allowed reversal with date and reason | Posts equal and opposite lines linked to the original, retaining both (R, W) |
+
+**Failure / alternate:** Already reversed or concurrent reversal: prevent a duplicate. Paid or allocated source documents: block unsafe reversal and explain required payment correction first. Closed-period behavior awaits UC-22; do not change the original.
+
+#### WF-19a: Refresh analytics after the ledger changes · UC-19
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Reads a consistent authorized snapshot (R) | Computes or retrieves a result | Shows its as-of time and calculation status (R, W) |
+
+**Failure / alternate:** If messaging fails or job retries, stale results are labeled; a later refresh reads the ledger. Duplicate messages do not alter financial records.
+
+#### WF-21a: Import transactions from Excel / CSV · UC-21
+
+Deferred; this identifier is reserved for a future workflow if UC-21 is brought into scope. No import workflow is required for the proposed core.
+
+#### WF-22a: Close and lock a month · UC-22
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows current cutoff and affected period (R) | Confirms a cutoff or an authorized reopening | Records the action and enforces the chosen policy on all posting paths (R, W) |
+
+**Failure / alternate:** Reopening and correction rules require accountant review. Until implemented there is no claim that periods are locked. Reject unauthorized attempts.
+
+#### WF-23a: Record direct income or expense · UC-23
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows date, cash account, category, amount and description (R) | Submits a valid reviewed transaction | Posts cash/revenue or expense/cash balanced entries and links the source (R, W) |
+
+**Failure / alternate:** Invalid or inactive account or zero amount: preserve input. Duplicate retry returns the original result. Transfers and owner contributions are not income or expenses; use a journal entry.
+
+#### WF-24a: Manage vendors · UC-24
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows vendor name and optional contact fields (R) | Saves a valid vendor | Stores the scoped record for bill selection (R, W) |
+
+**Failure / alternate:** Reject invalid input or cross-organization access. Archive referenced vendors; do not erase bill history.
+
+#### WF-25a: Export accounting data · UC-25
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Shows report or transaction export and date range (R) | Requests a permitted csv export | Returns the scoped file with explicit dates, headers and values (R) |
+
+**Failure / alternate:** Empty result produces headers with an explanation. Denied access or failure produces no partial leaked file. Escape spreadsheet-formula prefixes in untrusted text; export is not a complete backup.
+
+#### WF-26a: Read data through MCP · UC-26
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Advertises only allowed read operations (R) | Requests bounded organization-scoped posted records or reports | Returns authorized results with pagination and dates (R) |
+
+**Failure / alternate:** Invalid/expired credential or wrong tenant: reject. No mutation tools; rate-limit and avoid logging financial payloads. Exact transport and delegated authorization are unresolved.
+
+#### WF-27a: Connect a bank account · UC-27
+
+| 1–2 · Open / read | 3 · Action | 4 · Result |
+|---|---|---|
+| Settings · Bank connections · Connect; show connection status | Complete provider authorization and select permitted accounts | Show connected accounts, retrieval status and transactions for review |
+
+**Reads/writes:** Read connection status; save authorized connection metadata and imported transactions under the current organization. A bank transaction is not itself a ledger posting. **Failure / alternate:** Show cancellation, an expired connection or provider outage; preserve records and offer retry. The visual sketch is on page 37. Provider selection and reconciliation scope remain open.
 
 ## 4. Architecture
 
-### 4.1 Overview diagram
+### 4.1 Overview
 
-> DRAFT, drawn from `main.go`, `nats.go`, `internal/`, the Dockerfile, and the AWS deployment branch. GitLab wikis render Mermaid. Dashed boxes are planned, not built.
+Solid arrows describe the proposed request path. The current demo does not establish that every control below is implemented. The optional MCP adapter uses the same authorization and scoped reads as the web application.
 
 ```mermaid
-flowchart LR
-  subgraph Browser
-    UI[HTML pages + Datastar]
-    Charts[ECharts dashboard]
-  end
-
-  CF[Cloudflare Tunnel]
-
-  subgraph EC2["AWS EC2 instance (Docker container)"]
-    subgraph Go["Summa server (one Go process)"]
-      Router[chi router + middleware]
-      Auth[Auth and sessions]
-      Views[templ views]
-      Ledger[Ledger and invoicing services]
-      AClient[Analytics client]
-      NATS[Embedded NATS JetStream]
-    end
-    PY[Python analytics engine]
-    DB[(SQLite file)]
-    JS[(JetStream files)]
-  end
-
-  IdP[OIDC provider]:::planned
-  CDN[jsDelivr / unpkg CDNs]
-
-  UI -- HTTPS GET/POST --> CF --> Router
-  Router -- SSE --> UI
-  Router --> Auth --> NATS
-  Router --> Views
-  Router --> Ledger --> DB
-  Ledger -- change events --> NATS --> Router
-  Router --> AClient -- JSON over stdin/stdout --> PY
-  AClient --> DB
-  NATS --> JS
-  Charts -- fetch /api/analytics --> CF
-  UI -. loads scripts .-> CDN
-  Auth -. login redirect .-> IdP
-  classDef planned stroke-dasharray: 5 5
+flowchart TD
+    Browser["Browser: templ and Datastar"] -->|HTTPS requests and live stream| Edge["HTTPS edge / tunnel"]
+    Edge --> App["Go application: routes, identity, authorization, accounting"]
+    App --> DB[("SQLite: ledger, drafts, history, outbox")]
+    App --> Bus["NATS: live notifications"]
+    Bus --> App
+    App --> Analytics["Python analytics subprocess"]
+    App -.-> Bank["Bank connection provider: planned"]
+    Backup["Backup job / object storage"] --> DB
+    Client["Optional MCP client"] --> MCP["Read-only MCP adapter"]
+    MCP --> App
 ```
 
-A browser request reaches the Go server through a Cloudflare Tunnel; the EC2 instance accepts no inbound connections. The chi router checks the session, runs a handler that reads or writes SQLite through sqlc-generated queries, and returns HTML rendered on the server by templ. Anything that changes the ledger goes through one server process and one database transaction, so the ledger has a single writer and cannot fork.
+**Browser and edge:** templ renders pages; Datastar is currently part of the stack and can use server-sent events. No decision is made to remove or replace it; client behavior remains a design choice. Cloudflare Tunnel and EC2 are demonstrated deployment candidates, not a guarantee the active GitLab deployment matches this branch. Edge terminates public HTTPS and forwards to the app; protect origin and correctly configure forwarded headers, request size, and long-lived connections.
 
-For real-time updates, a page opens a long-lived Server-Sent Events connection. When a change is stored, the server publishes it on the embedded NATS server; every handler holding an open stream receives it and pushes a small HTML patch that Datastar merges into the page. Analytics runs out of process: Go loads the organization's cash movements, sends only those to a Python script as JSON, and returns the script's JSON result to the charts in the browser.
+**Go application:** chi handlers authenticate a session, derive organization and role server-side, enforce permission per operation, validate inputs, execute accounting logic, and render results. Existing ledger/invoicing services are useful atomic boundaries. Repository `AGENTS.md` favors direct SQLC calls in short handlers and avoiding thin wrappers; the team should reconcile that convention with the need for one reusable posting transaction before altering code. The invariant and transaction matter more than a prescribed layer or filename.
 
-### 4.2 Components
+**Database:** SQLite holds authoritative posted entries, source documents, users/memberships, draft versions, audit facts and, if chosen, the transactional event outbox. Enable foreign keys on every connection, appropriate busy timeouts and WAL; keep one authoritative database owner initially. Use Goose migrations and sqlc queries. Persist storage outside containers and include WAL state safely in backup. Multiple app instances cannot independently write separate SQLite copies and remain consistent. Organization-scoped constraints and queries must apply to IDs and references, including joins, exports, reports and live subscriptions.
 
-| Component             | What it is and does                                                                                                                                                                                                                                | Talks to                                        | Used by (UC IDs)                            |
-|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------|---------------------------------------------|
-| Front end             | Server-rendered HTML (templ) with Datastar for reactivity. No single-page app and almost no hand-written JavaScript. Opens SSE streams for live pages.                                                                                             | Go server (HTTP, SSE), CDNs                     | All                                         |
-| Go server (back end)  | One Go binary: chi router, middleware (request ID, logging, panic recovery, cross-origin protection), one routes file per feature. Owns all authorization and all database access.                                                                 | SQLite, embedded NATS, analytics engine         | All                                         |
-| Database              | SQLite file in WAL mode with foreign keys on. Schema managed by goose migrations run at startup; queries and types generated by sqlc. Tables: organizations, users, accounts, transactions, entries, customers, invoices, invoice_lines.           | Go server only                                  | All except UC-17                            |
-| Ledger service        | `internal/ledger`: posts a transaction and its entries atomically, refuses unbalanced or single-line transactions, derives balances from entries.                                                                                                  | Database                                        | UC-06, 07, 08, 12, 13, 14, 18               |
-| Invoicing service     | `internal/invoicing`: posts an invoice to the ledger exactly once, in the same database transaction as the ledger entries.                                                                                                                         | Database, ledger service                        | UC-08                                       |
-| Authentication        | `internal/security`: Argon2id password hashing with constant-time comparison; random 32-byte session tokens in an HttpOnly, Secure cookie.                                                                                                         | Database, session store                         | UC-01, 02, 03, 15, 16, 17                   |
-| Session store         | A NATS JetStream key-value bucket (`session_manager`). Each session key has a one-hour time-to-live, so NATS removes expired sessions itself; logout deletes the key.                                                                              | Embedded NATS                                   | UC-02, 05, 17, and every signed-in use case |
-| Authorization (roles) | Planned. Owner, Editor, Viewer per organization, checked on every route.                                                                                                                                                                           | Database, session store                         | UC-04, 05, 06, 07, 08, 10                   |
-| Real-time messaging   | NATS server embedded in the Go process (no network listener), with JetStream persistence on disk. Carries change events and keeps revision history.                                                                                                | Go server, local disk                           | UC-06, 07, 09, 13, 19                       |
-| SSE stream            | Long-lived HTTP responses through which the server pushes HTML patches to open pages.                                                                                                                                                              | Front end, real-time messaging                  | UC-06, 07, 09, 13                           |
-| Analytics engine      | `analytics/engine.py` (Python, statsmodels), started by Go as a subprocess per run with a 10-second limit. Forecasts cash flow (Holt-Winters vs. 7-day mean, chosen by backtest) and flags outlier and duplicate expenses. Has no database access. | Go server (stdin/stdout JSON)                   | UC-10, 13, 19                               |
-| Background job        | Planned. Re-runs analytics after ledger changes and caches the result.                                                                                                                                                                             | Real-time messaging, analytics engine, database | UC-19                                       |
-| Identity provider     | Planned. External OIDC/OAuth2 provider for sign-in.                                                                                                                                                                                                | Go server                                       | UC-16                                       |
-| Email service         | **[TEAM: only if password reset, invitations, or invoices are sent by email.]**                                                                                                                                                                    | Go server                                       | UC-05, 15                                   |
+**NATS / live streams:** transient notifications announce committed changes and carry tenant, record ID, version and event ID rather than sensitive financial payloads where possible. The server authorizes every subscription and rechecks revocation, forwarding only authorized events. Event notifications are hints; SQLite remains authoritative. Presence is ephemeral, scoped and expires after disconnect or timeout. A single-server implementation may send after commit and use periodic version checks/reconnect refresh to recover loss; if a durable event is needed, write an outbox row in the *same* database transaction as the record, relay with retries, and deduplicate consumers. Mark delivery only after acknowledgment; an event may be delivered more than once. NATS does not implement transaction isolation, accounting audit, or reliable delivery merely by being present. The history design is open; record posting and correction audit facts in the same database transaction as their financial records so a successful post cannot exist without its minimal history. Richer draft history, retention, and reconstruction remain open design choices.
 
-> No object storage is used. If CSV import (UC-21) or invoice PDFs are added, decide where uploaded and generated files live.
+**Bank connection (planned):** Summa may use Plaid or a similar provider to link authorized accounts and retrieve transactions. Sawyer suggested starting with account linking and transaction retrieval. The provider, sandbox data, reconciliation workflow and production credentials remain to be determined. If the provider is unavailable, show the retrieval failure while keeping existing records and core accounting available.
 
-### 4.3 Deployment target
+**Analytics:** Go reads authorized organization-scoped data and may pass a bounded snapshot to the existing Python process. No direct database credentials in Python. Actual financial reports do not depend on forecast success. Data and calculations must identify freshness and insufficient input. **External MCP:** optional adapter authenticates an explicitly scoped client and exposes read-only operations; no bypass of normal role/tenant checks. **Delivery service:** reset and invite links need a real delivery route, or a documented secure administrator-assisted alternative. Delivery service selection remains open; NATS does not itself send email.
 
-- **Kind of system:** Web app, responsive for phone and desktop browsers.
+### 4.2 Accounting and data invariants
 
-> DRAFT. Details come from `Dockerfile`, `compose.yaml`, and the AWS deployment commits (`d4bf4b2`, `26ecd34`), which are not on the current branch. **[TEAM: confirm this is still the plan.]**
+1. **Money and dates:** represent money in integer minor units, with explicit decimal parsing and rounding for quantity × unit price. Never use binary floating point as the ledger authority. Reject overflow and unsupported currencies. Store business effective dates separately from audit timestamps and report the chosen date basis.
+2. **Ledger:** each posted transaction has at least two positive, direction-labeled entries, at least one debit and credit, and equal debit and credit totals. Within one transaction write source-document state, journal header, lines, allocation, audit facts and optional outbox; failure rolls back all. Balances derive from posted entries, not editable display cells or a forecast. Opening balances use a balanced opening journal with a documented equity offset and effective date, not invented cash.
+3. **AR and AP:** invoice posting debits AR and credits income; bill posting debits expense and credits AP; payment debits cash / credits AR or debits AP / credits cash. These are simple, tax-exclusive examples. A payment is allocated to exactly one posted document in the first slice; partial payments allowed, overpayments rejected. Prepayments, credits and unapplied cash are outside this slice: reject payment dates earlier than the document posting date and do not allow negative outstanding balances. A payment reversal creates opposite cash/control-account lines and a linked negative allocation, restoring the amount due. Keep payment and allocation records and reconcile per-document outstanding balances to AR/AP control accounts. Restrict manual control-account postings or define how they reconcile before allowing them.
+4. **Corrections:** posted amounts and financial references are immutable. Correct with a linked balancing reversal or adjustment including actor, date and reason. A fully reversed invoice/bill cannot retain active payment allocations; reverse/unapply related payments through an explicit linked correction first, or block and explain. Do not delete or directly update posted journals. Any replacement is a new transaction. No blanket promise of one-click undo, effective historical replay, or arbitrary period reopening.
+5. **Reporting:** trial balance checks debit/credit totals; income statement aggregates income and expense over a range; balance sheet uses assets, liabilities and equity through an as-of date, including cumulative current and prior earnings. Reports use posting dates and explain sign conventions. Opening balances and account classifications matter. Cash-flow statement classification is nontrivial: see F-13 and the unresolved list rather than deriving it by relabeling cash movements.
+6. **References and integrity:** transaction, account, customer, vendor, invoice, bill and payment references must all belong to the same organization. Foreign keys, composite constraints or equivalent enforced checks protect this, including direct SQL paths. A source document points to at most one posting; a payment operation has a stable unique key; a posted source cannot be changed by manipulating a child row. Status transitions, authorization, audit and posted-line constraints are tested at both application and database boundaries where feasible.
 
-| Component                                  | Where it runs                                                                                                                       | Provider           |
-|--------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|--------------------|
-| Go server, embedded NATS, analytics engine | One Docker container (Debian slim, non-root user) on a single EC2 instance (t3.small, Amazon Linux 2023), started by Docker Compose | AWS EC2            |
-| SQLite database and JetStream files        | A Docker volume mounted at `/app/data` on the instance's encrypted EBS disk                                                         | AWS EBS            |
-| Container image                            | Private image repository                                                                                                            | AWS ECR            |
-| Public HTTPS entry point                   | Cloudflare Tunnel (`cloudflared` on the instance); the instance's security group allows no inbound traffic                          | Cloudflare         |
-| Secrets (tunnel token)                     | Parameter Store                                                                                                                     | AWS SSM            |
-| Infrastructure definition                  | CloudFormation template plus deploy scripts                                                                                         | AWS CloudFormation |
-| CI                                         | Self-hosted Docker runner (GitLab CI), mirrored on GitHub Actions                                                                   | capstone GitLab    |
-| Front-end libraries                        | Loaded by the browser at run time                                                                                                   | jsDelivr, unpkg    |
+### 4.3 Concurrency, event and recovery contract
 
-### 4.4 Key decisions
+```mermaid
+sequenceDiagram
+    participant A as Editor A
+    participant S as Go server
+    participant D as SQLite
+    participant B as Editor B
+    A->>S: Send typing update, base version, operation ID
+    S->>D: Authorize and compare version in transaction
+    D-->>S: Commit draft update and version
+    S-->>A: Saved version
+    S-->>B: Draft update / saved status
+    B->>S: Fetch authorized current record
+    S-->>B: Current values and version
+```
 
-> The "Why" paragraphs are DRAFT, written from what the code and docs show. **The team must rewrite these in its own words and be able to defend them.** The assignment asks for two or three; four are listed.
+**Typing and persistence:** One proposed interaction shows text changes while the author is typing; the timing is not yet agreed. Ryan also suggested limiting concurrent editing of the same field, subject to team discussion. The team can choose operation streaming or short-interval autosave; input events may be batched. Visible in-progress text may be ahead of the durable version, so the UI marks saving versus saved and posting uses only a confirmed, reviewed version. Numeric and date fields may require different intermediate validation; exact behavior is open. Presence is advisory and does not authorize or lock records.
 
-#### Decision 1: Frameworks
+A different-field update can use per-field revisions or a safe server merge, provided neither update is overwritten. For concurrent same-field edits, a conflict resolution approach is proposed as a safe minimum, but lock, operational transform, CRDT, and conflict UX require an explicit team decision. The system must preserve user input and explain unresolved conflicts. A full-record optimistic compare can protect data but is not by itself sufficient to meet the intended simultaneous editing experience. A user-initiated draft undo is a candidate: define its granularity and behavior with concurrent edits so it does not erase another editor’s work; undo on posted records is a separate accounting correction, not deletion.
 
-- **We chose:** Go on the server with chi (routing), templ (HTML rendered on the server), and Datastar (reactivity over SSE).
-- **Main alternative considered:** [TEAM: e.g. a React or Svelte single-page app with a JSON API]
-- **Why:** hypermedia over SSE gave real-time updates without a front-end framework. With one server rendering HTML there is one copy of the state and one place to validate, which matters for accounting. It also keeps the codebase to one main language for four people. [TEAM: what did you give up, e.g. offline use, rich client-side interaction?]
+Posting compares the last reviewed draft version and checks active allocations in the same write transaction. The review shows the saved version and warns that collaborators may have unsaved work; presence alone cannot prove that their local edits have been saved. Successful posting makes all connected editors read-only, and they can copy any local unsaved text rather than lose it silently. A unique operation ID scoped to organization and operation, plus a request fingerprint and durable result, makes retry safe: same key and payload returns prior outcome; same key with different payload is rejected. Concurrent payments check and decrement remaining amount atomically; at most one result is valid when competing amounts exceed it. If commit succeeds but the response is lost, query by operation ID; if the outcome is unknown, display that status instead of inviting a new key. User-visible guarantees do not depend on delivery order.
 
-#### Decision 2: Database
+When the stream drops, show reconnecting and preserve unsaved input. On reconnect, reauthorize, reload the current version/history, reconcile unsent local changes and resubscribe without a snapshot/subscription gap: subscribe first, then snapshot, then apply only later versioned events, or recheck the version after subscription. Duplicates/out-of-order notifications trigger version comparison and refetch, not blind patch application. If the bus is unavailable, posting may continue only if the database and required audit write are healthy; show live updates degraded and periodically check versions/refetch even when a browser connection still appears open. A later NATS recovery triggers resynchronization. Retain operation IDs/results at least for the retry window defined by the team and enforce their uniqueness durably. If the database is unavailable or disk is full, reject new financial writes and preserve drafts locally where safe; never report success. Automatic retries are bounded.
 
-- **We chose:** SQLite
-- **Main alternative considered:** PostgreSQL, MongoDB, raw JSON
-- **Why:** DRAFT. Summa runs as a single server process, so a database embedded in that process needs no separate server to deploy, secure, or pay for, and backups are one file. SQLite gives real transactions, foreign keys, and CHECK constraints, which the ledger rules depend on (atomic posts, positive amounts, valid directions); raw JSON and MongoDB would not enforce those. WAL mode with immediate transaction locks is enough for one writer. PostgreSQL would be the choice if the app needed several server instances or heavy concurrent writes. [TEAM: confirm, and note the limits you accept, such as one writer at a time and dates stored as text.]
+Use SQLite's supported online backup method or a tested WAL-aware backup tool, encrypted off-host copies, retention and a documented restore into an isolated instance; a raw copy of a live main database file is not sufficient. Restoration tests include database integrity, migrations, representative balances and ledger reconciliation. Asynchronous backups may lose recent writes: record the last verified backup and an achievable recovery-point objective after measurement. Recovery-time and performance targets below are acceptance targets to measure, not claims about the current service.
 
-#### Decision 3: Hosting
+### 4.4 Deployment and trade-offs
 
-- **We chose:** AWS EC2
-- **Main alternative considered:** GCP Compute Engine, Vercel, Cloudflare Hosting
-- **Why:** DRAFT. The app is a long-running process that holds open SSE connections, keeps an embedded NATS server in memory, and writes a SQLite file to local disk. Serverless and edge platforms (Vercel, Cloudflare) are built for short, stateless requests with no durable local disk, so they do not fit. A plain virtual machine does. Between EC2 and Compute Engine: [TEAM: credits, familiarity, the existing CloudFormation and ECR setup?]
+| Decision | Working proposal / alternative / consequence |
+|---|---|
+| Web stack | Keep current Go, chi, templ, SQLC and Datastar while reviewing issues together. A separate SPA offers client flexibility but creates a larger client state and synchronization surface. A framework choice does not itself guarantee server authority. |
+| Persistence | One SQLite database on a persistent disk for the first deployment. It simplifies operation and transactions but has one writer at a time; measure contention and restore. PostgreSQL is a plausible alternative if independent multi-instance writers become a justified requirement; migration is not promised. |
+| Messaging and collaboration | NATS and current streaming tools are candidates for notification; compare polling or other streaming approaches using conflict/reconnect tests. Keep database commit and permissions independent of notification delivery. JetStream may help delivery, but is not automatically the audit log. |
+| Hosting | Single EC2 instance with persistent encrypted storage, container and HTTPS tunnel is a practical prototype target based on existing deployment work. Compare managed hosting against persistent disk, long-lived streams, cost and operations. A single instance is a single failure domain, not high availability. |
+| Scaling | First test 2-user correctness, then measure a repeatable workload with stated data size, user activity, errors and p95 latency. Test 50 concurrent users as an exploratory stretch workload if resources permit; this number was raised as an example, not approved by the team as a delivery target. Separate browser connections from SQLite write throughput. |
 
-#### Decision 4: Real-time enabler
+### 4.5 External services, cost, latency and outages
 
-- **We chose:** NATS.io (embedded, with JetStream)
-- **Main alternative considered:** RabbitMQ, Redis, Kafka
-- **Why:** DRAFT. NATS can be embedded in the Go binary, so there is no extra service to run; RabbitMQ, Redis, and Kafka are all separate servers. JetStream adds a persistent key-value store with revision history and per-key time-to-live, which the team reuses for two other jobs: the change history behind the timeline and the session store. Kafka is far more than a single small server needs. [TEAM: confirm, and state the trade-off, e.g. sessions and history share fate with the app process.]
+Estimates are qualitative, not quotes. Verify pricing, student credits and actual configuration before committing. None is assumed to offer a specific free tier.
 
-> Open decision recorded in `docs/ledger-rules.md` that belongs here once made: whether NATS JetStream or SQLite is the system of record for the change log.
+| Component or provider | Use / cost driver | Latency / outage behavior |
+|---|---|---|
+| AWS EC2 and EBS | Instance hours and volume GB; single-region demo target. | Local disk plus network for visitors. Instance failure makes app unavailable; restore a verified backup, not merely the EBS volume. |
+| Backup object storage, e.g. S3 | Storage, requests and transfer; choose retention and budget alert. | Async upload; backup can lag or fail. Alert and report last success; restore drill quantifies data-loss window. |
+| Image registry, e.g. ECR | Storage and image transfer. | Deploy-time dependency; an existing process may continue while deployments fail. |
+| Tunnel / DNS, e.g. Cloudflare | Plan, domain and traffic may cost; confirm. | Adds an edge hop. Tunnel outage makes public UI unavailable; preserve database, alert and reconnect. |
+| Bank connection provider, e.g. Plaid | Planned account linking and transaction retrieval; cost depends on provider, products and usage and needs verification. | External calls add latency; a timeout or outage prevents retrieval, while existing records and core accounting remain available. |
+| Email provider, if selected | Per-message or plan cost. | Delivery is asynchronous and may fail; invitations/resets remain pending or are reissued; never report delivery as access granted. |
+| OIDC identity provider, if UC-16 approved | Provider plan and usage. | Login redirect adds network latency; unavailable provider blocks that login method, not already-authorized local sign-in if configured. |
+| Static asset CDN, if retained | Possible plan/traffic cost. | Browser download and cache; serve pinned assets locally or explain loss of enhanced UI when unavailable. |
+| Python analytics / NATS | Local processes, no per-call external fee; compute and disk usage. | Time-bound analytics; display unavailable and allow core posting. NATS outage degrades live notification while database-authoritative paths follow the recovery contract. |
+| AI / ML API | No external AI service is required for core. | Future integration requires a separate privacy, cost, latency and failure review; local forecasting is not an LLM API. |
 
-### 4.5 Third-party services and AI components
-
-> DRAFT. Costs are left for the team to look up; do not guess them. No AI or LLM API is used at run time: forecasting is a local statistical model.
-
-| Service                               | Used for                                       | Expected cost                                        | Latency                                   | If it goes down, the app...                                                                                                 |
-|---------------------------------------|------------------------------------------------|------------------------------------------------------|-------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
-| AWS EC2 + EBS                         | Runs the whole application and stores its data | [TEAM: t3.small on-demand plus 20 GB gp3, per month] | Not on the request path as a separate hop | is completely unavailable. Data survives on the EBS volume; recovery is a redeploy. [TEAM: backup plan for the SQLite file] |
-| AWS ECR                               | Stores the container image                     | [TEAM]                                               | Only at deploy time                       | keeps running; new deploys are blocked                                                                                      |
-| AWS SSM Parameter Store               | Holds the Cloudflare tunnel token              | [TEAM: standard parameters]                          | Only at instance start                    | keeps running; a new instance cannot start                                                                                  |
-| Cloudflare Tunnel                     | Public HTTPS entry point and TLS               | [TEAM: free plan?]                                   | Adds one network hop to every request     | is unreachable from the internet even though the server is healthy                                                          |
-| OIDC provider (planned) [TEAM: which] | External sign-in (UC-16)                       | [TEAM]                                               | One redirect round trip at login only     | still allows password login; external sign-in shows an error                                                                |
-| jsDelivr CDN                          | Datastar and ECharts scripts                   | Free                                                 | Browser download, cached                  | renders pages but live updates, in-place editing, and charts stop working. Mitigation: serve these files from `/assets`.    |
-| unpkg CDN                             | Lucide icons                                   | Free                                                 | Browser download, cached                  | works without icons. Same mitigation.                                                                                       |
-| Email service (undecided)             | Password reset, invitations                    | [TEAM]                                               | [TEAM]                                    | [TEAM]                                                                                                                      |
-
----
+Secrets stay out of source and logs; use environment/secret management, TLS, secured cookies, CSRF defenses on cookie-authenticated writes, safe output encoding, parameterized SQL, reasonable request limits and dependency updates. Authorize every object and streaming message; IDs supplied by clients never select a tenant on their own. Test role changes while a stream is open. Restrict operational access and avoid real private financial data in fixtures and logs.
 
 ## 5. Features
 
-> Rank names follow the assignment's rank table (Essential / Defining / Advanced).
-> The assignment also says "Distinctive", "Base", and "Planned" in places; confirm with course staff and rename here and in GitLab labels if needed.
+### 5.1 Scope and ranking
 
-### 5.1 Feature index
-
-> Owners and ranks the team entered are kept as written. Titles and use cases in rows the team left blank are DRAFT proposals.
-> **Changes from the team's version:** the second F-10 row was removed (duplicate ID); F-05 and F-06 were added for infrastructure the rank table calls Essential; F-15 to F-20 were added so every use case has a feature.
-> **[TEAM: three things to resolve]**
-> 1. F-02 and F-04 are ranked Essential, but the assignment defines Essential as infrastructure the system cannot run without. They read as Defining.
-> 2. F-01 lists two owners. Each feature needs one named lead; split the rest into tasks.
-> 3. Every member needs one individually owned Advanced feature. Slide 8's per-person goals are marked in the code as "assigned arbitrarily", so they are shown only as suggestions.
-
-| ID   | Title                                                         | Rank      | Use cases                         | Owner                                        | GitLab issue |
-|------|---------------------------------------------------------------|-----------|-----------------------------------|----------------------------------------------|--------------|
-| F-01 | Double-entry ledger                                           | Essential | UC-06, UC-07, UC-08, UC-12, UC-18 | Sawyer Evans, Ryan Phillips [TEAM: one lead] | [#]()        |
-| F-02 | Analytics: cash forecast and flagged items                    | Essential | UC-10, UC-19                      | David Kendall                                | [#]()        |
-| F-03 | Log in, sign up, and sessions                                 | Essential | UC-01, UC-02, UC-03, UC-15, UC-17 | Graham Taggart                               | [#]()        |
-| F-04 | Invoices and payments                                         | Essential | UC-08                             | Ryan Phillips                                | [#]()        |
-| F-05 | Build, test, and deploy pipeline                              | Essential | Enables all                       | [TEAM]                                       | [#]()        |
-| F-06 | Organization-scoped data model and migrations                 | Essential | UC-01; enables all                | [TEAM]                                       | [#]()        |
-| F-10 | Real-time collaboration on the General Journal                | Defining  | UC-06, UC-07                      | [TEAM]                                       | [#]()        |
-| F-11 | Ledger timeline (change history)                              | Defining  | UC-09, UC-18                      | [TEAM]                                       | [#]()        |
-| F-12 | Customer management                                           | Defining  | UC-11, UC-08                      | [TEAM]                                       | [#]()        |
-| F-13 | Financial reports: balance sheet, income statement, cash flow | Defining  | UC-14                             | [TEAM]                                       | [#]()        |
-| F-14 | OIDC/OAuth2 login and sign-up                                 | Defining  | UC-16                             | Graham Taggart                               | [#]()        |
-| F-15 | Dashboard computed from the ledger                            | Defining  | UC-13                             | [TEAM]                                       | [#]()        |
-| F-16 | Members and roles (Owner, Editor, Viewer)                     | Defining  | UC-05                             | [TEAM]                                       | [#]()        |
-| F-17 | Vendor bills and payments                                     | Defining  | UC-20                             | [TEAM: only if UC-20 is in scope]            | [#]()        |
-| F-18 | Chart of accounts management                                  | Defining  | UC-12                             | [TEAM]                                       | [#]()        |
-| F-19 | Account and organization settings                             | Defining  | UC-03, UC-04                      | [TEAM]                                       | [#]()        |
-| F-20 | Month-end close and period lock                               | Defining  | UC-22                             | [TEAM: only if UC-22 is in scope]            | [#]()        |
-| F-30 | [TEAM. Suggestion: Excel/CSV import into the ledger]          | Advanced  | UC-21                             | [TEAM]                                       | [#]()        |
-| F-31 | [TEAM]                                                        | Advanced  |                                   | [TEAM]                                       | [#]()        |
-| F-32 | [TEAM]                                                        | Advanced  |                                   | [TEAM]                                       | [#]()        |
-| F-33 | Node Editor of Workflow Rules                                 | Advanced  | UC-09                             | Graham Taggart                               | [#]()        |
-
-### 5.2 Essential features
-
-> Acceptance criteria are DRAFT. "Already true" notes say what the current code does.
+Each feature has a lead who coordinates shared work. Essential and Defining features are built and reviewed as a team; Advanced features have individual owners. Optional and stretch features are identified below. Acceptance criteria describe the planned end state; a feature is complete when its criteria pass.
 
 #### F-01: Double-entry ledger
 
-- **Rank:** Essential
-- **Use cases:** UC-06, UC-07, UC-08, UC-12, UC-18
-- **Owner (lead):** Sawyer Evans, Ryan Phillips [TEAM: one lead]
+- **Rank:** Essential · **Use cases:** UC-06, UC-08, UC-12, UC-18, UC-20, UC-23, UC-07, UC-09, UC-14 · **Lead / owner:** Sawyer
+- **Dependencies:** F-06.
 - **Acceptance criteria:**
-  - [ ] A transaction whose debits do not equal its credits, or that has fewer than two entries, is rejected and nothing is saved. (Already true in `ledger.PostInTx`, with tests.)
-  - [ ] Posted transactions and entries cannot be updated or deleted through any route; corrections are made by posting a reversal that links to the original.
-  - [ ] Every balance shown anywhere is calculated from entries; an automated test rebuilds all balances from the entries and confirms total debit-normal balances equal total credit-normal balances.
-  - [ ] An entry cannot reference an account from a different organization than its transaction. (Listed as a known gap in `docs/ledger-rules.md`.)
-  - [ ] Amounts are stored as integer cents and no ledger calculation uses floating point.
+  - [ ] In one transaction, reject fewer than two lines, nonpositive amounts, unbalanced totals or cross-organization accounts; create no partial records.
+  - [ ] Persist posted source and balanced journal together; prevent mutation or deletion of posted headers and children, including direct SQL tests.
+  - [ ] Reverse a posted journal once with linked reason, actor and opposite lines; reject unsafe allocated-document reversal.
+  - [ ] An independent fixture recomputes balances, opening entry and reconciled control accounts exactly in minor units.
 
-#### F-02: Analytics: cash forecast and flagged items
+#### F-02: Analytics baseline
 
-- **Rank:** Essential [TEAM: see note in 5.1]
-- **Use cases:** UC-10, UC-19
-- **Owner (lead):** David Kendall
+- **Rank:** Defining · **Use cases:** UC-10, UC-19 · **Lead / owner:** David
+- **Dependencies:** F-01, F-06.
 - **Acceptance criteria:**
-  - [ ] The Analytics page shows a 1 to 90 day cash forecast with a 95% band, built from the signed-in user's organization's posted cash entries, not the demo fixture or a hardcoded organization.
-  - [ ] The page names the forecast method that was selected and its backtest error; with fewer than 28 days of history it uses the 7-day mean and says so.
-  - [ ] Expense outliers (modified z-score of 3.5 or more) and same-day, same-amount, same-vendor duplicates are listed with a reason; marking one reviewed persists and never alters the ledger.
-  - [ ] If the engine fails or exceeds 10 seconds, the page shows an "unavailable" message with retry, and every other page still works.
-  - [ ] An organization with no cash entries sees an empty state, not an error.
+  - [ ] Show organization-scoped actual cash movements, calculation date, and an honest empty or insufficient-data state.
+  - [ ] If a forecast is offered, label the method, horizon and limitations; engine failure or timeout leaves ledger and reports usable.
+  - [ ] On ledger change, refresh on demand or mark results stale; test a missed notification.
 
-> If the forecasting and anomaly work is meant to be David's individual showcase, consider splitting it into its own Advanced feature and leaving the basic analytics page here.
+#### F-03: Identity, sign-in and sessions
 
-#### F-03: Log in, sign up, and sessions
-
-- **Rank:** Essential
-- **Use cases:** UC-01, UC-02, UC-03, UC-15, UC-17
-- **Owner (lead):** Graham Taggart
+- **Rank:** Essential · **Use cases:** UC-01, UC-02, UC-03, UC-15, UC-17, UC-05 · **Lead / owner:** Graham
+- **Dependencies:** F-06.
 - **Acceptance criteria:**
-  - [ ] A visitor can sign up with email and a 12 to 128 character password; the password is stored only as an Argon2id hash. (Hashing exists in `internal/security`; the handlers in `auth.go` are empty stubs and `users` has no password column yet.)
-  - [ ] Every route except login, sign-up, reset, health, and static assets redirects to login when there is no valid session.
-  - [ ] A session expires one hour after creation and logout ends it immediately; an automated test shows an expired or deleted session is refused.
-  - [ ] A wrong email and a wrong password produce the same message and response.
-  - [ ] A user can reset a forgotten password with a single-use, expiring link, and doing so ends their other sessions.
+  - [ ] Register and sign in with secure password verification and random secure HTTP-only session cookies; sign-out and expiry invalidate access.
+  - [ ] Recovery uses an expiring one-use token via a selected delivery method and a generic response; test reuse, expiry and session invalidation.
+  - [ ] An invalid, expired or revoked session cannot access protected requests or streams; login is rate-limited.
 
-#### F-04: Invoices and payments
+#### F-04: Invoices and recorded payments
 
-- **Rank:** Essential [TEAM: see note in 5.1]
-- **Use cases:** UC-08
-- **Owner (lead):** Ryan Phillips
+- **Rank:** Defining · **Use cases:** UC-08 · **Lead / owner:** Ryan; invoice UI and review shared
+- **Dependencies:** F-01, F-12, F-18.
 - **Acceptance criteria:**
-  - [ ] An editor can create a draft invoice for a customer with one or more lines; the total is calculated from the lines.
-  - [ ] Posting an invoice creates exactly one balanced ledger transaction (debit receivable, credit revenue) in the same database transaction; posting it twice, including two simultaneous attempts, never creates a second one. (Already true in `invoicing.PostInvoice`, with tests.)
-  - [ ] Lines cannot be added to or changed on a posted invoice. (Add is already enforced in SQL.)
-  - [ ] Recording a full or partial payment posts a balanced transaction (debit cash, credit receivable) and the invoice shows the remaining balance.
-  - [ ] Invoice numbers are unique within an organization, and one organization can never read or post another's invoices.
+  - [ ] Create and edit a scoped draft with customer, lines and due date; posting atomically creates exactly one AR/revenue journal.
+  - [ ] A recorded partial or full payment creates exactly one cash/AR journal and allocation; overpayment is rejected.
+  - [ ] Concurrent posts, simultaneous payments and retries after a lost response cannot duplicate effects or exceed the balance.
+  - [ ] Posted invoice details are immutable; invalid/stale submissions retain input and explain the next action.
 
-#### F-05: Build, test, and deploy pipeline
+#### F-05: Build, test, deploy and recovery
 
-- **Rank:** Essential
-- **Use cases:** Enables all
-- **Owner (lead):** [TEAM]
+- **Rank:** Essential · **Use cases:** enables all use cases · **Lead / owner:** Ryan
+- **Dependencies:** none.
 - **Acceptance criteria:**
-  - [ ] Every merge request runs gofmt check, `go vet`, `go test ./...`, and `go build ./...` in GitLab CI and cannot merge on failure. (The job exists in `.gitlab-ci.yml`.)
-  - [ ] A merge to `main` produces a container image and deploys it to the EC2 instance without manual steps on the server.
-  - [ ] After a deploy, `/health` returns OK and the SQLite and JetStream data from before the deploy are intact.
-  - [ ] The SQLite database is backed up on a schedule, and a restore from backup has been performed and documented.
+  - [ ] A documented clean checkout generates code, builds, and runs automated tests; a working CI runner runs those checks on integration.
+  - [ ] A tagged deployment preserves a persistent database and supports a documented migration and rollback procedure with backup beforehand.
+  - [ ] Restore an encrypted off-host backup in an isolated environment and verify integrity, a posted transaction, reports and recorded recovery time.
 
-#### F-06: Organization-scoped data model and migrations
+#### F-06: Organization-scoped model and migrations
 
-- **Rank:** Essential
-- **Use cases:** UC-01; enables all
-- **Owner (lead):** [TEAM]
+- **Rank:** Essential · **Use cases:** UC-01 and enables all use cases, UC-04 · **Lead / owner:** Sawyer
+- **Dependencies:** none.
 - **Acceptance criteria:**
-  - [ ] All schema changes are goose migrations applied automatically at startup; a fresh database and an upgraded one end with the same schema.
-  - [ ] Users belong to organizations through a membership that carries a role.
-  - [ ] Every query that reads or writes business data is filtered by the signed-in user's organization; an automated test confirms a user in organization A cannot read or change organization B's accounts, transactions, customers, or invoices.
-  - [ ] A new organization starts with a default chart of accounts.
+  - [ ] Authenticated requests derive organization from server-side membership; an altered tenant or record ID cannot read or mutate another tenant.
+  - [ ] Cross-organization foreign references are rejected, and migrations preserve existing data and enable foreign keys per connection.
+  - [ ] Test two organizations across reads, writes, reports, exports, streams and direct object references.
 
-### 5.3 Defining features
+#### F-10: Live collaborative draft editing and presence
 
-#### F-10: Real-time collaboration on the General Journal
-
-- **Rank:** Defining
-- **Use cases:** UC-06, UC-07
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-07, UC-06, UC-08 · **Lead / owner:** Ryan, with Graham available for design review
+- **Dependencies:** F-03, F-06, F-01.
 - **Acceptance criteria:**
-  - [ ] When one user saves a change, every other browser on the same organization's journal shows it within one second without reloading.
-  - [ ] Edits change the ledger by posting entries, not by overwriting totals (ledger rule 6).
-  - [ ] Two users saving the same cell at once leaves all browsers showing the same final value, and both edits appear in the timeline; an automated test reproduces this.
-  - [ ] A browser that loses and regains its connection shows the current journal without a manual reload.
-  - [ ] Updates for one organization are never delivered to another organization's browsers.
+  - [ ] Two authorized browsers can work on the same draft and see changes and scoped presence; show a clear saving/saved indicator. Update timing remains a design decision. Posted records are read-only.
+  - [ ] Concurrent distinct-field edits survive, and simultaneous edits to one field do not silently discard either user’s input; a repeatable test demonstrates the selected resolution. The team will agree the exact same-field interaction.
+  - [ ] Disconnect and reconnect resynchronize authorized state; revoked users receive no subsequent data or presence after the server has completed the revocation transaction.
+  - [ ] A two-browser automated or repeatable test covers the agreed update interaction, presence, same-field conflict, reconnect and posting while another person has unacknowledged local changes.
 
-#### F-11: Ledger timeline (change history)
+#### F-11: Ledger timeline and correction history
 
-- **Rank:** Defining
-- **Use cases:** UC-09, UC-18
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-09, UC-18 · **Lead / owner:** Graham
+- **Dependencies:** F-01, F-06.
 - **Acceptance criteria:**
-  - [ ] Every posted transaction and reversal appears on the timeline with who made it and when, newest first.
-  - [ ] The history survives a server restart and is not limited to the last 64 revisions.
-  - [ ] The timeline can be filtered by date range, account, and person.
-  - [ ] Selecting a change shows what it changed and links to the entry.
-  - [ ] New changes appear at the top while the page is open.
+  - [ ] Authorized users can inspect a durable, paginated, dated activity list and open linked source or reversal records.
+  - [ ] New posting/correction facts identify actor, action and timestamp; unavailable historical detail is labeled rather than fabricated.
+  - [ ] The team and Graham specify richer timeline interactions separately; this minimal record does not assert complete replay or before/after coverage.
 
 #### F-12: Customer management
 
-- **Rank:** Defining
-- **Use cases:** UC-11, UC-08
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-11, UC-08 · **Lead / owner:** Ryan
+- **Dependencies:** F-06.
 - **Acceptance criteria:**
-  - [ ] An editor can add, edit, and list customers for their organization. (Create and list queries exist; there is no page on the current branch.)
-  - [ ] A customer with invoices cannot be deleted.
-  - [ ] A new customer can be created from inside the invoice draft without losing the draft.
+  - [ ] Create, edit, list and archive scoped customers; an archived customer remains visible on historic invoices.
+  - [ ] A customer from another organization cannot be attached to an invoice.
 
-#### F-13: Financial reports: balance sheet, income statement, cash flow
+#### F-13: Financial reports
 
-- **Rank:** Defining
-- **Use cases:** UC-14
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-13, UC-14, UC-25 · **Lead / owner:** Graham; David contributes
+- **Dependencies:** F-01, F-18.
 - **Acceptance criteria:**
-  - [ ] Each report can be run for any date range and is calculated only from posted entries.
-  - [ ] The balance sheet satisfies assets = liabilities + equity for every test dataset.
-  - [ ] The monthly scenarios recorded in `docs/ledger-rules.md` (October rent, October sale plus November rent) produce the stated amounts.
-  - [ ] Selecting a report line lists the entries behind it.
+  - [ ] Produce a trial balance, accrual income statement for a selected range, and balance sheet as of a date from posted entries; drafts are excluded.
+  - [ ] An independent fixture with opening balances, invoice, bill, partial payments and a payment reversal verifies expected account balances, AR/AP subledger reconciliation and statement totals; a second fixture has zero-activity dates and retained earnings.
+  - [ ] Report dates, currency and basis are visible; a user can drill from a number to its contributing entries.
 
-#### F-14: OIDC/OAuth2 login and sign-up
+#### F-14: External provider login
 
-- **Rank:** Defining
-- **Use cases:** UC-16
-- **Owner (lead):** Graham Taggart
+- **Rank:** Advanced · **Use cases:** UC-16 · **Lead / owner:** Graham; optional candidate
+- **Dependencies:** F-03, F-06.
 - **Acceptance criteria:**
-  - [ ] A user can sign up and log in through [TEAM: provider] and lands on the dashboard with a normal Summa session.
-  - [ ] A callback with a missing or mismatched state value, an invalid signature, or an expired token is rejected.
-  - [ ] If the provider is unreachable, password login still works and the user sees a clear message.
-  - [ ] [TEAM: rule for an external identity whose email matches an existing password account.]
+  - [ ] If selected, an approved OIDC provider signs in a verified identity with state, nonce and redirect checks.
+  - [ ] Provider failure does not grant access; cross-organization identity linking requires explicit authorization.
+- **Hard part:** Secure identity linking and provider failure handling.
 
-#### F-15: Dashboard computed from the ledger
+#### F-15: Ledger-backed dashboard
 
-- **Rank:** Defining
-- **Use cases:** UC-13
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-13 · **Lead / owner:** David; Ryan can support the underlying accounting data
+- **Dependencies:** F-13.
 - **Acceptance criteria:**
-  - [ ] Cash position, receivables, payables, and net income are calculated from the organization's ledger for the selected period. (The current dashboard shows hardcoded sample data.)
-  - [ ] Receivables aging buckets and the overdue list match the organization's unpaid invoices.
-  - [ ] A new organization sees zeros and a getting-started prompt.
-  - [ ] Every sidebar link opens a working page; none point to placeholder anchors.
+  - [ ] Display labeled cash, outstanding AR and AP and period income/expense derived from the same scoped posted facts as reports.
+  - [ ] Zero-activity and unavailable data have distinct states; each figure links to a report or underlying record.
 
-#### F-16: Members and roles (Owner, Editor, Viewer)
+#### F-16: Members, roles and revocation
 
-- **Rank:** Defining
-- **Use cases:** UC-05
-- **Owner (lead):** [TEAM]
+- **Rank:** Essential · **Use cases:** UC-05, UC-07 · **Lead / owner:** Graham
+- **Dependencies:** F-03, F-06.
 - **Acceptance criteria:**
-  - [ ] An owner can invite a person, change a member's role, and remove a member.
-  - [ ] A viewer's request to any route that changes data is refused by the server, not only hidden in the page; an automated test covers each such route.
-  - [ ] Removing a member or changing their role takes effect on their next request without waiting for their session to expire.
-  - [ ] The last owner of an organization cannot be removed or demoted.
+  - [ ] Owner can issue, revoke and consume a scoped invitation and change or remove member roles; last owner cannot be removed or demoted.
+  - [ ] Server denies Viewer writes and Editor membership changes, including forged requests; tests cover route and object permissions.
+  - [ ] Role changes and removal take effect on the next request; permission is checked again at the financial transaction boundary so an in-flight request cannot commit after a completed revocation. Close or reauthorize active streams promptly, including buffered events.
 
-#### F-17: Vendor bills and payments
+#### F-17: Vendor bills and recorded payments
 
-- **Rank:** Defining [TEAM: only if UC-20 is in scope]
-- **Use cases:** UC-20
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-20 · **Lead / owner:** Ryan
+- **Dependencies:** F-01, F-34, F-18.
 - **Acceptance criteria:**
-  - [ ] [TEAM]
+  - [ ] Create a scoped vendor bill with reference, due date and expense account; posting creates one expense/AP journal atomically.
+  - [ ] Record partial or full payment as an AP/cash journal and allocation; concurrent payments cannot exceed the balance.
+  - [ ] Duplicate submission or response loss does not create duplicate posting; posted bill content remains immutable.
 
-#### F-18: Chart of accounts management
+#### F-18: Chart of accounts and opening balances
 
-- **Rank:** Defining
-- **Use cases:** UC-12
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-01, UC-06, UC-12 · **Lead / owner:** David
+- **Dependencies:** F-01, F-06.
 - **Acceptance criteria:**
-  - [ ] A user can add an account of any of the five types and see every account with its current balance.
-  - [ ] The type of an account that has entries cannot be changed, and such an account cannot be deleted.
-  - [ ] A new account is selectable in entry and invoice forms immediately.
+  - [ ] Create and archive accounts with supported types and an initial starter chart; existing postings remain attached to their original classification.
+  - [ ] Create a balanced opening journal at a chosen date with an explicit offset and show its effect in reports.
+  - [ ] Reject inactive or cross-organization accounts on new postings; prevent changing a used account type or deleting referenced accounts.
 
 #### F-19: Account and organization settings
 
-- **Rank:** Defining
-- **Use cases:** UC-03, UC-04
-- **Owner (lead):** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-03, UC-04 · **Lead / owner:** Sawyer
+- **Dependencies:** F-03, F-06.
 - **Acceptance criteria:**
-  - [ ] A user can change their name, email, and password; a password change requires the current password.
-  - [ ] An owner can change the organization name and default accounts; editors and viewers cannot.
-  - [ ] [TEAM]
+  - [ ] Users can update their own display name and change credentials after reauthentication.
+  - [ ] Only an Owner can change organization name and default accounts; existing postings retain their historical meaning.
 
-#### F-20: Month-end close and period lock
+#### F-20: Period close and lock
 
-- **Rank:** Defining [TEAM: only if UC-22 is in scope]
-- **Use cases:** UC-22
-- **Owner (lead):** [TEAM]
+- **Rank:** Advanced · **Use cases:** UC-22 · **Lead / owner:** David; optional candidate
+- **Dependencies:** F-01.
 - **Acceptance criteria:**
-  - [ ] [TEAM]
+  - [ ] If selected, Owner sets a cutoff and all posting paths reject dates in a locked period, including API, correction and import.
+  - [ ] Reopening requires authorization and an audit reason; tests cover concurrent posting and cutoff changes.
+- **Hard part:** Race-free cutoff enforcement across all entry points and correction rules.
 
-### 5.4 Advanced features
+#### F-30: Reserved import feature
 
-> One per team member at minimum. Individually owned, never shared, technically challenging.
-> **[TEAM: these are yours to choose.]** Candidates visible in the repo and slides: Excel/CSV import into the ledger; diff the books between any two points in time; REST export; the forecasting and anomaly engine split out of F-02; a scrubber that replays the journal through time.
+- **Status:** Deferred, not a selected Advanced feature or assigned work. This identifier retains the original draft's potential import slot; its scope, owner and acceptance criteria are not specified. If the team chooses to pursue UC-21 later, it can define this feature at that time.
 
-#### F-30: [TEAM]
+#### F-31: Forecasting and anomaly analysis
 
-- **Rank:** Advanced
-- **Use cases:** [TEAM]
-- **Owner (builder):** [TEAM]
-- **Hard part:** [TEAM]
+- **Rank:** Advanced · **Use cases:** UC-10, UC-19 · **Lead / owner:** David; refine advanced scope
+- **Dependencies:** F-02.
 - **Acceptance criteria:**
-  - [ ] [TEAM]
-  - [ ] [TEAM]
+  - [ ] If selected, evaluate a specified forecasting method against a baseline on held-out or rolling-origin data and show horizon and error.
+  - [ ] Flag explainable candidate anomalies with links to source records; review never changes the ledger, and insufficient data yields no unsupported precision.
+- **Hard part:** Evaluating predictive usefulness without leaking future data or overstating uncertainty.
 
-#### F-31: [TEAM]
+#### F-32: Read-only MCP access
 
-- **Rank:** Advanced
-- **Use cases:** [TEAM]
-- **Owner (builder):** [TEAM]
-- **Hard part:** [TEAM]
+- **Rank:** Advanced · **Use cases:** UC-26 · **Lead / owner:** Sawyer; read-only MCP remains a stretch goal
+- **Dependencies:** F-03, F-06, F-13.
 - **Acceptance criteria:**
-  - [ ] [TEAM]
-  - [ ] [TEAM]
+  - [ ] If selected, an authenticated scoped client reads bounded posted records or reports, with no mutation tools.
+  - [ ] Tests prove invalid, revoked and cross-organization requests fail and returned values agree with authorized reports.
+- **Hard part:** Fine-grained credential scope, tenant isolation, safe pagination and data minimization.
 
-#### F-32: [TEAM]
+#### F-33: Node editor of workflow rules
 
-- **Rank:** Advanced
-- **Use cases:** [TEAM]
-- **Owner (builder):** [TEAM]
-- **Hard part:** [TEAM]
+- **Rank:** Advanced · **Use cases:** UC-09 · **Lead / owner:** Graham
+- **Dependencies:** F-11.
 - **Acceptance criteria:**
-  - [ ] [TEAM]
-  - [ ] [TEAM]
+  - [ ] Illustrative candidate only: an authorized Owner can create a small graph of trigger and condition nodes and save/reopen it without losing edges; invalid or cyclic graphs are rejected with an explanation.
+  - [ ] A test event can be simulated against the graph with a deterministic explanation of the path taken; simulation cannot write posted accounting records or execute external actions.
+- **Hard part:** Defining safe, comprehensible rule semantics and a worthwhile user-facing problem.
 
-#### F-33: [TEAM]
+#### F-34: Vendor management
 
-- **Rank:** Advanced
-- **Use cases:** [TEAM]
-- **Owner (builder):** Graham Taggart
-- **Hard part:** [TEAM]
+- **Rank:** Defining · **Use cases:** UC-24, UC-20 · **Lead / owner:** Ryan
+- **Dependencies:** F-06.
 - **Acceptance criteria:**
-  - [ ] [TEAM]
-  - [ ] [TEAM]
+  - [ ] Create, edit, list and archive organization-scoped vendors; historic bills retain their vendor reference.
+  - [ ] Reject a bill that references a vendor from another organization.
 
-### 5.5 Traceability check
+#### F-35: Direct cash income and expense
 
-**Use case to workflow to feature:**
+- **Rank:** Defining · **Use cases:** UC-23 · **Lead / owner:** Sawyer
+- **Dependencies:** F-01, F-18.
+- **Acceptance criteria:**
+  - [ ] Record a direct receipt as debit cash / credit revenue and an expense as debit expense / credit cash, with date and description.
+  - [ ] Reject invalid amounts/accounts and safely deduplicate retry; entries appear exactly once in reports.
 
-| Use case | Workflow(s)    | Feature(s)       | OK?              |
-|----------|----------------|------------------|------------------|
-| UC-01    | WF-01a         | F-03, F-06       | [ ]              |
-| UC-02    | WF-02a         | F-03             | [ ]              |
-| UC-03    | WF-03a         | F-03, F-19       | [ ]              |
-| UC-04    | WF-04a         | F-19             | [ ]              |
-| UC-05    | WF-05a         | F-16             | [ ]              |
-| UC-06    | WF-06a, WF-06b | F-01, F-10       | [ ]              |
-| UC-07    | WF-07a, WF-07b | F-10, F-01       | [ ]              |
-| UC-08    | WF-08a, WF-08b | F-04, F-01, F-12 | [ ]              |
-| UC-09    | WF-09a, WF-09b | F-11, F-33       | [ ]              |
-| UC-10    | WF-10a, WF-10b | F-02             | [ ]              |
-| UC-11    | WF-11a         | F-12             | [ ]              |
-| UC-12    | WF-12a         | F-18, F-01       | [ ]              |
-| UC-13    | WF-13a         | F-15             | [ ]              |
-| UC-14    | WF-14a         | F-13             | [ ]              |
-| UC-15    | WF-15a         | F-03             | [ ]              |
-| UC-16    | WF-16a         | F-14             | [ ]              |
-| UC-17    | WF-17a         | F-03             | [ ]              |
-| UC-18    | WF-18a         | F-01, F-11       | [ ]              |
-| UC-19    | WF-19a         | F-02             | [ ]              |
-| UC-20    | WF-20a         | F-17             | [ ] decide scope |
-| UC-21    | WF-21a         | F-30             | [ ] decide scope |
-| UC-22    | WF-22a         | F-20             | [ ] decide scope |
+#### F-36: Accounting export
 
-**Checklist:**
+- **Rank:** Defining · **Use cases:** UC-25 · **Lead / owner:** Graham
+- **Dependencies:** F-01, F-13.
+- **Acceptance criteria:**
+  - [ ] Export a documented, organization-scoped CSV of posted transactions including date, account, direction, amount and source reference.
+  - [ ] An independent fixture agrees with the export; untrusted cells cannot execute spreadsheet formulas, and a Viewer cannot export another organization.
 
-- [ ] Every major feature belongs to at least one use case
-- [ ] Every use case has a workflow
-- [ ] Every use case lists at least one feature, and its Features field in section 2 is updated
-- [ ] Use cases we are not implementing are marked out of scope with a reason (section 2.4)
+#### F-37: Reliable recovery for collaborative invoice drafts
 
-### 5.6 GitLab mirror check
+- **Rank:** Advanced · **Use cases:** UC-07, UC-08 · **Lead / owner:** Ryan
+- **Dependencies:** F-03, F-04, F-06 and the core live-editing capability in F-10; collaboration design is coordinated with its team lead.
+- **Scope:** Extend F-10's basic reconnect-and-refresh behavior with a robust, testable recovery path for a shared invoice draft. Ryan owns this individual feature; the shared editing UI, presence, ledger and NATS infrastructure remain team work.
+- **Acceptance criteria:**
+  - [ ] In a repeatable two-browser test, disconnect an editor with an unacknowledged local change while another editor saves a conflicting change. After reconnect, the editor sees the latest authorized saved version and retains their local input for explicit reconciliation; no input is silently overwritten.
+  - [ ] With a deliberately dropped, duplicated or reordered change notification during disconnect/reconnect, the client detects version gaps or stale state and converges on the authorized saved draft without duplicating or silently discarding edits.
+  - [ ] If the invoice is posted or the user's access is revoked during the interruption, reconnection does not restore editing access; any recoverable local input is handled without changing the posted invoice or leaking it to another user.
+  - [ ] A documented test or demo reproduces these failures, explains the recovery decisions and distinguishes visible in-progress edits from durably saved changes.
+- **Hard part:** Safely coordinating local unacknowledged input, authoritative versions, asynchronous event delivery and permission changes across a reconnect without confusing draft recovery with financial posting.
 
-- [ ] One issue per feature, titled "F-xx: Title", with acceptance criteria in the description
-- [ ] Each feature issue has exactly one rank label (e.g. `Rank::Defining`)
-- [ ] Major feature issues have use case labels (e.g. `UC::06`)
-- [ ] Each issue is assigned to the feature's owner
-- [ ] Shared features are split into tasks, each assigned to the person doing it
+#### F-38: Bank account connection and transaction retrieval
 
-> `docs/ledger-rules.md` refers to existing issues #9 (Double-Entry Ledger Engine) and #10 (Git-Like Timeline). Retitle those as F-01 and F-11 instead of opening duplicates.
+- **Rank:** Defining · **Use case:** UC-27 · **Lead / owner:** Sawyer.
+- **Dependencies:** F-03, F-06 and a selected provider.
+- **Acceptance criteria:**
+  - [ ] An authorized user can connect an account using the selected provider's sandbox and see connection status.
+  - [ ] The organization can retrieve and review transactions; repeated retrieval does not duplicate imported records.
+  - [ ] Cancellation, expired connections or outages are shown clearly; existing accounting records remain usable.
+  - [ ] Imported transactions are not silently posted to the ledger; the reconciliation workflow is a separate team decision.
+- **Open decisions:** Provider, sandbox, product selection, cost and reconciliation scope.
 
----
+**Advanced scope:** Graham owns F-33, David owns F-31, Sawyer owns F-32 as a stretch goal, and Ryan owns F-37. F-14 and F-20 are additional optional candidates. F-30 is reserved for deferred import. The F-33 criteria illustrate a limited rule-graph simulation; its relationship to the richer timeline remains an open design question.
+
+**Statement of cash flows:** A proper cash-flow statement requires classification of operating, investing and financing activities and reconciled treatment of non-cash items. F-13 includes trial balance, income statement and balance sheet as the minimum. A true cash-flow statement remains a team/accountant decision; the cash movements view or forecast must not be called one. A full cash-flow statement remains a potential future addition.
+
+### 5.2 Dependency and sequencing map
+
+```mermaid
+flowchart TD
+    Base["F-05 / F-06: deploy and tenant model"] --> Security["F-03 / F-16: identity and roles"]
+    Base --> Ledger["F-01 / F-18: ledger and chart"]
+    Ledger --> Docs["F-04 / F-17 / F-35: financial workflows"]
+    Security --> Docs
+    Docs --> Reports["F-13 / F-15: reports and dashboard"]
+    Docs --> Live["F-10: collaborative drafts"]
+    Docs --> History["F-11: traceable history"]
+    Reports --> Reach["Advanced features after core gates"]
+```
+
+Parallelism: agree interfaces and synthetic fixtures first, then split chart/ledger, identity/roles, invoice/bill UI and reporting against shared contracts. Integrate the smallest vertical slice early. Advanced research can proceed in parallel without blocking core, but completion is not a prerequisite for accounting. F-18 both depends on ledger behavior and supplies accounts; deliver a starter chart and posting skeleton together, then expand management. F-05 is bootstrapped early and refined through deployment and restore.
+
+### 5.3 Scope and what is excluded
+
+| Item | Proposal and reason |
+|---|---|
+| Purchase orders, sales orders, proposals, work orders | Not required for the core accounting workflow; each adds lifecycle and cross-document decisions. Revisit only for a validated user problem. |
+| Inventory, cost of goods sold, payroll, fixed-asset depreciation | Excluded specialized subledgers and compliance complexity; general journal allows appropriate manually prepared entries but does not claim those workflows are supported. |
+| Tax computation, filings and external payment execution | Excluded from the proposed minimum; recording a payment does not transmit money. A bank connection is planned separately under F-38. |
+| Multiple organizations per individual, multi-currency | Not a core requirement; preserve organization isolation for different users and explicitly reject unsupported currencies. |
+| Automated bank reconciliation | Not in proposed minimum; manual comparison/export and journal corrections are possible, but no claim that a full reconciliation workflow exists. Decide whether to add a small reconciliation view after core validation. |
+| CSV / Excel import and migration | Deferred; revisit the workflow and acceptance criteria if the team brings it into scope. Basic signup, organization and starter chart remain core. |
+| Offline-first editing, automatic conflict merging of the same field | Excluded. Reconnect and preserve unsaved input where safe; ask a person to resolve same-field conflicts. |
+| External invoice emailing/PDF delivery | Not assumed; user can track the receivable in Summa. Decide whether a printable invoice is needed for the intended demonstration. |
+| MCP / external login / period lock / advanced timeline | MCP remains a stretch; Graham is exploring external login and David tentatively volunteered for a period lock. Timing and final ranks remain team decisions. |
+
+### 5.4 Feasibility and risks
+
+The feature plan spans security, accounting, reporting, collaboration and integrations. Each area requires implementation, review and end-to-end testing. Existing work may reduce the remaining effort; availability and feature scope should guide scheduling. The team will prioritize a reliable core workflow and adjust optional work as the project progresses.
+
+**Development gates:** (1) early weeks: tenant/session/ledger fixtures and a single invoice-to-payment-to-report path; (2) middle: simple bill/payment, corrections and two-person draft editing; (3) later: reports, timeline, recovery, user testing and selected individual work; (4) final weeks: integration freeze, end-to-end tests and demo rehearsal. Gate 1 must prove authentication, tenant isolation and accounting invariants, not just UI. Track burn-up against acceptance tests and reassess at least every two weeks.
+
+If work slips, revisit the scope and timing of F-14/F-20/F-30–F-33 with their owners, along with richer analytics and nonessential dashboard polish; reassess the individually owned scope of F-37 with the team and staff without weakening F-10’s core recovery requirements; narrow F-10 to one shared draft type while still demonstrating true collaboration and presence, keep F-11's minimal traceable record, and restrict bills/invoices to one simple currency and narrow payment cases. Never drop authorization, balanced posting, safe retries, correction traceability or restore testing to claim completion. If even that slice is too large, negotiate a smaller graded scope openly rather than silently downgrade promised AR/AP or collaboration.
 
 ## 6. Personnel
 
-### 6.1 Responsibilities
+### 6.1 Ownership and balance
 
-> Rows show only the ownership the team has already entered. **[TEAM: fill in roles and the unassigned features from 5.1.]**
+The following leads coordinate shared work; individual tasks and reviews can be distributed. Sawyer confirmed interest in the features assigned to him.
 
-| Member         | Team-wide role                           | Leads (Essential)               | Leads (Defining) | Owns (Advanced) |
-|----------------|------------------------------------------|---------------------------------|------------------|-----------------|
-| Graham Taggart | Merge Master, Security Expert, NATS Guru | F-03                            | F-14             | F-33            |
-| Ryan Phillips  | [TEAM]                                   | F-04, F-01 (shared, to resolve) |                  | [TEAM]          |
-| David Kendall  | [TEAM]                                   | F-02                            |                  | [TEAM]          |
-| Sawyer Evans   | [TEAM]                                   | F-01 (shared, to resolve)       |                  | [TEAM]          |
+| Person | Essential / defining features and responsibilities | Advanced work |
+|---|---|---|
+| **Ryan** | F-05 build, deploy and recovery; F-04 invoices and payments; F-10 collaboration, with Graham’s input; F-12 customers; F-17 vendor bills; F-34 vendors. | F-37 collaborative invoice draft recovery. |
+| **Graham** | F-03 identity and sessions; F-11 timeline; F-13 financial reports, with David contributing; F-16 members and roles; F-36 export. | F-33 node editor; F-14 external-provider login is an additional candidate. |
+| **David** | F-02 analytics baseline; F-15 ledger-backed dashboard; F-18 chart of accounts and opening balances. Contributes to F-13 reports; Ryan can support the dashboard’s accounting data. | F-31 forecasting and anomaly analysis; F-20 period close is an additional candidate. |
+| **Sawyer** | F-01 ledger; F-06 organization-scoped model; F-19 account and organization settings; F-35 direct income and expenses; F-38 bank connection. Leads onboarding planning across the relevant features. | F-32 read-only MCP, a stretch goal. F-30 CSV/Excel import is deferred. |
 
-### 6.2 How we divided the work
+**Work division:** Features have a lead so requirements, implementation and integration have a clear owner. Teammates collaborate across database, UI, review and testing. This allows each feature to be developed as a coherent user workflow while sharing knowledge and avoiding bottlenecks.
 
-> DRAFT observation, not a decision. The ownership so far follows features, not layers: each person has built a slice from schema to page (Graham: demo, real-time, sessions and security; David: analytics engine and dashboard; Ryan: invoicing, NATS setup, deployment; Sawyer: ledger schema and posting, ledger rules).
+**Balance check:** The counts below describe leads, not estimates of work. Shared contributions are listed above. Advanced counts include optional candidates, and F-32 is a stretch rather than a guaranteed delivery.
 
-[TEAM: state whether you are dividing by feature or by layer, and why that suits this project.]
+| Person | Essential leads | Defining leads | Advanced leads |
+|---|---:|---:|---:|
+| Ryan | 1 | 5 | 1 |
+| Graham | 2 | 3 | 2 |
+| David | 0 | 3 | 2 |
+| Sawyer | 2 | 3 | 1 |
 
-### 6.3 Balance check
+Ryan has several defining leads. Split implementation and review into smaller tasks and revisit workloads during planning rather than assuming feature counts measure equal effort.
 
-> Counts reflect section 5.1 as it stands. F-01 is counted for both listed owners until a single lead is chosen. Twelve Essential and Defining features and three Advanced features are still unassigned.
+**Near-term versus longer-term:** For the upcoming demo, the team discussed polishing the existing product first, with new features pursued according to available time. David plans analytics and front-end improvements; Sawyer discussed onboarding and connectors; Ryan hopes to work on customer and invoice collaboration. These are intentions, not guarantees for demo day. The broader feature plan addresses the longer capstone.
 
-| Member         | Essential | Defining | Advanced | Total |
-|----------------|-----------|----------|----------|-------|
-| Graham Taggart | 1         | 1        | 1        | 3     |
-| Ryan Phillips  | 2         | 1        | 0        | 2     |
-| David Kendall  | 1         | 1        | 0        | 1     |
-| Sawyer Evans   | 1         | 1        | 0        | 1     |
+### 6.2 Verification matrix
 
----
+| Risk | Evidence before claiming done |
+|---|---|
+| Accounting | Golden fixtures for opening balances, direct cash, AR/AP, partial payments, reversal, trial balance and statements; accountant reviews definitions. |
+| Security | Cross-tenant ID substitution on reads/writes/export/streams; role matrix, CSRF, session expiry and revocation while watching. |
+| Concurrency | Two-client different-field and same-field edits; simultaneous post and competing payments; one financial effect after timeout/retry. |
+| Messaging | Duplicate, reordered, dropped notifications; subscribe/snapshot race; NATS outage and reconnect; authorization recheck. |
+| Operations | Kill/restart during writes and relay, disk failure, migration from old data, backup/restore and measured recovery point. |
+| UX | Task-based tests with realistic synthetic records; report task completion, errors, confusion and accessibility/keyboard issues. |
+| Performance | Repeatable data size, concurrency, operation mix, p50/p95, error rate, environment and baseline; isolate connection vs write bottlenecks. |
 
-## 7. Development Process
+## 7. Development process
 
-> DRAFT, described from the repo's history and config. **[TEAM: correct anything that is not actually your practice, and fill in the gaps.]**
-
-- **Branching and merging:** Work happens on short-lived branches named by type (`feature/`, `fix/`, `docs/`, `test/`, `refactor/`) and reaches `main` through GitLab merge requests. Commit messages mostly follow the conventional format (`feat(db): ...`, `fix(ui): ...`). [TEAM: who may merge; Graham is listed as Merge Master.]
-- **Code review:** [TEAM: who reviews, how many approvals, what must pass before merge.] The team held a full code review after the interactive demo; its conclusions became the rules in `AGENTS.md`.
-- **Testing:** Go unit and integration tests live next to the code they exercise (ledger, invoicing, database queries, analytics client, NATS). GitLab CI on the team's self-hosted Docker runner checks formatting (gofmt), then runs `go vet`, `go test ./...`, and `go build ./...` on every push, with Python installed so the analytics tests run. GitHub Actions mirrors the same checks. [TEAM: manual or end-to-end testing; who is testing lead.]
-- **Issue tracking:** [TEAM: how GitLab issues, tasks, and the `Rank::` and `UC::` labels are used week to week.]
-- **Review of AI-generated work:** `AGENTS.md` gives AI coding agents the project's rules (database is the source of truth, use sqlc-generated types, one routes file per feature, keep `main.go` minimal) and a checklist to pass before finishing a change. AI-generated code that is kept is labeled in comments. [TEAM: how a human reviews AI-written code before merge, and how the owner shows they understand it, since any member may be asked to explain or modify their feature.]
-- **Money-handling rule:** Any code that touches money must follow `docs/ledger-rules.md` (double-entry, append-only, derived balances).
-- **Keeping the plan in sync:** [TEAM: who updates this document and the GitLab issue together when a feature changes.]
-
----
+- **Planning:** Mirror major features in GitLab with feature ID, rank, use-case labels, acceptance criteria, named lead and dependencies. Reuse matching issues and keep issue details aligned with this plan.
+- **Integration:** Use small branches and merge requests against the team's integration branch. Use teammate review, available CI, migration review and end-to-end demonstrations for affected workflows. Repository configuration alone does not establish runner availability.
+- **Definition of done:** Criteria pass; negative and tenant tests exist where relevant; accessible error/empty/loading states are reviewed; migrations and rollback notes are included; docs and linked issue are updated; a reviewer can explain behavior and the owner demonstrates the feature. Financial changes include independently calculated expected values, not only tests that repeat implementation logic.
+- **AI-assisted work:** Identify AI-generated material in the merge request or team-agreed location; an owner reads and can explain every change, verifies sources and tests security, correctness and failure modes. Do not send private records or secrets to an external model without authorization. Follow repository instructions unless the team consciously changes them.
+- **Cadence:** Review status, risks, dependencies and capacity in regular team meetings; assign next actions and make early interface agreements to avoid one-person bottlenecks. Gather real user and accountant feedback using synthetic data and revise use cases and issues together. Record real feedback, dates and decisions rather than inventing them.
+- **Release:** Run end-to-end checks in a staging environment, take and verify a backup before migrations, deploy a tagged version, smoke-test representative workflows, monitor errors and latency, and document rollback/restore. Backward-incompatible migrations may require restoring a database, not simply deploying an older binary.
 
 ## 8. Changes since week 12 feedback
 
-> **[TEAM: record the feedback from the Nov 16-20 staff meeting and what changed because of it.]**
+The team recalled Luis’s week 12 feedback as emphasizing improvements to the user interface and a feature-driven approach. The items below describe how the plan responds to that guidance; the wording is a paraphrase of the team’s recollection.
 
-| Date | Section / ID | What changed | Why (feedback received) |
-|------|--------------|--------------|-------------------------|
-|      |              |              |                         |
+| Date | Source / topic | Change | Verified by team |
+|---|---|---|---|
+| 16–20 Nov 2026 | Luis: improve the user interface and make workflows easier to use | Added workflow sketches, alternatives, and error and empty states; the team also discussed reducing unnecessary navigation, such as keeping customer creation in context. | Team recollection |
+| 16–20 Nov 2026 | Luis: use a feature-driven approach | Organized the plan around user goals and ranked features, linked use cases to workflows and features, and recorded feature leads. | Team recollection |
+| 29 Nov 2026 | Design planning | Added AP, direct cash activity, draft collaboration safety, dependencies, recovery and design decisions. | Draft updated |
+| 30 Nov 2026 | Team planning meeting and review | Recorded feature leads, onboarding, bank connection, role direction and demo priorities. | Reviewed by the team |
+
+## 9. Open decisions and evidence
+
+1. Review workload and estimates, including Ryan’s number of defining leads; refine the scope and course eligibility of individually owned Advanced features.
+2. Graham: What does the historical timeline mean to users: immutable activity list, state at a point in time, diffs, branching, replay, rules editor, or another concept? Which events, retention, authorship, filters and correction interactions are required? Is F-33 relevant?
+3. Ryan favors Google Docs-style edits visible during typing and presence; the team must decide draft-editing mechanics, simultaneous same-field conflict behavior, draft undo, presence precision and Datastar’s role. Test with two browsers. Do not decide replacement by this document.
+4. Decide account recovery/invite delivery, actual permission matrix, the service/provider and cost, and how revoked streams terminate.
+5. With accounting input, settle opening balances, source-document reversals with allocations, control-account restrictions, fiscal dates, tax exclusion, and whether period locks and a real cash-flow statement are needed.
+6. David owns F-31, Graham owns F-33, Ryan owns F-37, and Sawyer owns F-32 as a stretch goal. Each feature’s scope and course eligibility can be refined with staff; if an optional goal is not pursued, a substitute can be selected.
+7. David: define forecast value, confidence/validation, minimum data and how much model work fits after correct reports.
+8. Decide invoice presentation/delivery, the bank provider, sandbox and reconciliation scope, and whether data export is enough for the intended demo. Do not claim CSV export is complete disaster recovery.
+9. Verify hosting costs, running CI and runner availability, operational access, backup policy, actual recovery objectives and staff guidance on labels, feedback and advanced-feature ranks.
+
+**Meeting and feedback sources:** The ownership notes draw on the 30 November meeting and Sawyer’s follow-up. The week 12 feedback reflects the team’s recollection. GitLab issue state has not been independently verified.
+
+**Implementation baseline:** The GitHub mirror was inspected at commit `16e00c5`; the authoritative GitLab state or other branches may differ. Features and wireframes in this plan are not evidence that corresponding workflows are implemented.
