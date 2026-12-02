@@ -14,73 +14,53 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func (app *App) analyticsRoutes() chi.Router {
+// One organization until auth exists.
+const (
+	analyticsOrgID  = 1
+	analyticsDBPath = "data/summa.db"
+)
+
+// analyticsRoutes is the dashboard page, mounted at /analytics.
+func (a *App) analyticsRoutes() chi.Router {
 	r := chi.NewRouter()
-
-	r.Get("/", app.analyticsPageHandler)
-	r.Handle(
-		"/*",
-		http.StripPrefix(
-			"/analytics/",
-			http.FileServer(http.Dir("analytics/web")),
-		),
-	)
-
+	r.Get("/", a.analyticsPageHandler)
+	// Serves analytics.js and any later analytics-specific browser assets.
+	r.Handle("/*", http.StripPrefix("/analytics/", http.FileServer(http.Dir("analytics/web"))))
 	return r
 }
 
-func (app *App) analyticsPageHandler(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
+// analyticsAPIRoutes is the JSON the dashboard fetches, mounted at /api/analytics.
+func (a *App) analyticsAPIRoutes() chi.Router {
+	r := chi.NewRouter()
+	r.Get("/", a.analyticsHandler)
+	return r
+}
+
+func (a *App) analyticsPageHandler(w http.ResponseWriter, r *http.Request) {
 	if err := views.AnalyticsPage().Render(r.Context(), w); err != nil {
-		http.Error(
-			w,
-			"could not render analytics page",
-			http.StatusInternalServerError,
-		)
+		http.Error(w, "could not render analytics page", http.StatusInternalServerError)
 	}
 }
 
-func (app *App) analyticsHandler(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	currentTransactionID, err := app.queries.LatestTransactionID(
-		r.Context(),
-		app.orgID,
-	)
+func (a *App) analyticsHandler(w http.ResponseWriter, r *http.Request) {
+	currentTransactionID, err := a.queries.LatestTransactionID(r.Context(), analyticsOrgID)
 	if err != nil {
 		log.Printf("read latest ledger transaction: %v", err)
-		writeJSONError(
-			w,
-			http.StatusInternalServerError,
-			"analytics could not load",
-		)
+		writeJSONError(w, http.StatusInternalServerError, "analytics could not load")
 		return
 	}
 
-	run, err := app.queries.GetAnalyticsRun(r.Context(), app.orgID)
+	run, err := a.queries.GetAnalyticsRun(r.Context(), analyticsOrgID)
 	if errors.Is(err, sql.ErrNoRows) ||
 		(err == nil && currentTransactionID > run.SourceTransactionID) {
-		result, runErr := analytics.RunDatabase(
-			r.Context(),
-			app.databasePath,
-			app.orgID,
-			30,
-			120,
-		)
+		result, runErr := analytics.RunDatabase(r.Context(), analyticsDBPath, analyticsOrgID, 30, 120)
 		if errors.Is(runErr, analytics.ErrNoCashMovements) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if runErr != nil {
 			log.Printf("run analytics: %v", runErr)
-			writeJSONError(
-				w,
-				http.StatusInternalServerError,
-				"analytics could not run",
-			)
+			writeJSONError(w, http.StatusInternalServerError, "analytics could not run")
 			return
 		}
 
@@ -94,36 +74,31 @@ func (app *App) analyticsHandler(
 		}
 		if err := json.Unmarshal(result, &analysis); err != nil {
 			log.Printf("decode analytics result: %v", err)
-			writeJSONError(
-				w,
-				http.StatusInternalServerError,
-				"analytics returned an invalid result",
-			)
+			writeJSONError(w, http.StatusInternalServerError, "analytics returned an invalid result")
 			return
 		}
 
-		run, err = app.queries.UpsertAnalyticsRun(
-			r.Context(),
-			db.UpsertAnalyticsRunParams{
-				OrganizationID:      app.orgID,
-				SourceTransactionID: analysis.SourceTransactionID,
-				ForecastDays:        analysis.ForecastDays,
-				ObservationDays:     analysis.ObservationDays,
-				Model:               analysis.Summary.ForecastModel,
-				ResultJson:          string(result),
-			},
-		)
+		run, err = a.queries.UpsertAnalyticsRun(r.Context(), db.UpsertAnalyticsRunParams{
+			OrganizationID:      analyticsOrgID,
+			SourceTransactionID: analysis.SourceTransactionID,
+			ForecastDays:        analysis.ForecastDays,
+			ObservationDays:     analysis.ObservationDays,
+			Model:               analysis.Summary.ForecastModel,
+			ResultJson:          string(result),
+		})
 	}
 	if err != nil {
 		log.Printf("read analytics run: %v", err)
-		writeJSONError(
-			w,
-			http.StatusInternalServerError,
-			"analytics could not load",
-		)
+		writeJSONError(w, http.StatusInternalServerError, "analytics could not load")
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(run.ResultJson))
+}
+
+func writeJSONError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }

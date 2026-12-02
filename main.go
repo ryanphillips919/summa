@@ -4,20 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
-	"os"
-	"path/filepath"
 	"time"
 
 	"summa/internal/db"
-	"summa/views"
 
-	"github.com/a-h/templ"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/nats-io/nats.go"
@@ -26,151 +20,87 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
+type App struct {
+	nc      *nats.Conn
+	kv      jetstream.KeyValue
+	sqlDB   *sql.DB
+	queries *db.Queries
 }
 
-func run() error {
+func main() {
 	app, cleanup, err := appInit()
 	if err != nil {
-		return err
+		log.Fatal(err)
 	}
 	defer cleanup()
 
-	log.Println("Embedded NATS ready")
-	log.Println("Summa running on http://localhost:8080")
-	return http.ListenAndServe(":8080", newRouter(app))
-}
-
-func newRouter(app *App) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.ClientIPFromRemoteAddr)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
-	// Server-sent event streams (/demo/watch, /timeline/watch, /ledger/watch) stay open for as
-	// long as a tab does, so the timeout only wraps ordinary requests.
-	r.Get("/presentation", templ.Handler(views.Presentation()).ServeHTTP)
-	r.Mount("/demo", app.demoRoutes())
-	r.Mount("/timeline", app.timelineRoutes())
-	//r.Mount("/ledger", app.ledgerRoutes())
-
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.Timeout(60 * time.Second))
-		app.mountRoutes(r)
-	})
-	return r
-}
-
-func (a *App) mountRoutes(r chi.Router) {
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServer(http.Dir("assets"))))
-	r.Get("/", a.homepageHandler)
+	r.Get("/health", healthHandler)
+	r.Mount("/", app.homepageRoutes())
+	r.Mount("/timeline", app.timelineRoutes())
+	r.Mount("/analytics", app.analyticsRoutes())
+	r.Mount("/api/analytics", app.analyticsAPIRoutes())
 
-	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"ok","service":"summa"}`))
-	})
-
-	r.Get("/api/analytics", a.analyticsHandler)
-	r.Mount("/analytics", a.analyticsRoutes())
-}
-
-func writeJSONError(w http.ResponseWriter, status int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
-}
-
-type App struct {
-	nc *nats.Conn
-	kv jetstream.KeyValue
-
-	sqlDB          *sql.DB
-	queries        *db.Queries
-	orgID          int64 // one organization for now; see seedDevData
-	databasePath   string
+	csrf := http.NewCrossOriginProtection()
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           csrf.Handler(r),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	fmt.Println("http://localhost:8080")
+	log.Fatal(srv.ListenAndServe())
 }
 
 func appInit() (*App, func(), error) {
-	ns, nc, err := startEmbeddedNATS("./data/js", true)
+	nc, ns, err := startEmbeddedNATS(true, true)
 	if err != nil {
-		return nil, nil, fmt.Errorf("starting NATS: %w", err)
+		return nil, nil, fmt.Errorf("starting nats: %w", err)
 	}
 
 	kv, err := StartKV(nc)
 	if err != nil {
 		shutdownEmbeddedNATS(nc, ns)
-		return nil, nil, fmt.Errorf("starting KV: %w", err)
+		return nil, nil, fmt.Errorf("starting kv: %w", err)
 	}
 
-	dbPath := os.Getenv("SUMMA_DB")
-	if dbPath == "" {
-		dbPath = filepath.Join("data", "summa.db")
-	}
-	ctx := context.Background()
-	conn, err := openDatabase(ctx, dbPath)
+	sqldb, err := sql.Open("sqlite", "file:data/summa.db?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
 		shutdownEmbeddedNATS(nc, ns)
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("opening db: %w", err)
 	}
-	queries := db.New(conn)
-	orgID, err := seedDevData(ctx, conn, queries)
-	if err != nil {
-		conn.Close()
-		shutdownEmbeddedNATS(nc, ns)
-		return nil, nil, fmt.Errorf("seeding database: %w", err)
-	}
-	log.Printf("Database ready at %s", dbPath)
 
 	cleanup := func() {
-		conn.Close()
+		sqldb.Close()
 		shutdownEmbeddedNATS(nc, ns)
 	}
-	return &App{
-		nc:             nc,
-		kv:             kv,
-		sqlDB:          conn,
-		queries:        queries,
-		orgID:          orgID,
-		databasePath:   dbPath,
-	}, cleanup, nil
-}
 
-func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("create database directory: %w", err)
+	ctx := context.Background()
+	if err := migrate(ctx, sqldb); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("migrating: %w", err)
 	}
-	// foreign_keys makes SQLite enforce the schema's REFERENCES, and
-	// _txlock=immediate makes concurrent postings queue instead of failing
-	// with SQLITE_BUSY
-	params := url.Values{
-		"_pragma": {"foreign_keys(1)", "journal_mode(WAL)", "busy_timeout(5000)"},
-		"_txlock": {"immediate"},
-	}
-	conn, err := sql.Open("sqlite", "file:"+path+"?"+params.Encode())
-	if err != nil {
-		return nil, fmt.Errorf("opening database: %w", err)
-	}
-	if err := migrate(ctx, conn); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
+
+	store := db.New(sqldb)
+	return &App{nc: nc, kv: kv, sqlDB: sqldb, queries: store}, cleanup, nil
 }
 
 //go:embed internal/db/migrations/*.sql
 var migrations embed.FS
 
-// migrate applies any goose migrations the database hasn't run yet.
-func migrate(ctx context.Context, conn *sql.DB) error {
+func migrate(ctx context.Context, sqldb *sql.DB) error {
 	files, err := fs.Sub(migrations, "internal/db/migrations")
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, conn, files)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, sqldb, files)
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
@@ -178,4 +108,9 @@ func migrate(ctx context.Context, conn *sql.DB) error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 	return nil
+}
+
+func healthHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(`{"status":"ok","service":"summa"}`))
 }
