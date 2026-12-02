@@ -27,7 +27,7 @@ const (
 	maxPasswordLen = 128
 )
 
-func generateSalt() ([]byte, error) {
+func GenerateSalt() ([]byte, error) {
 	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
@@ -35,9 +35,17 @@ func generateSalt() ([]byte, error) {
 	return salt, nil
 }
 
+func RandomString() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
 // GenerateHashPassword use this function for signups
 func GenerateHashPassword(password []byte) (string, error) {
-	salt, err := generateSalt()
+	salt, err := GenerateSalt()
 	if err != nil {
 		return "", fmt.Errorf("generating salt: %w", err)
 	}

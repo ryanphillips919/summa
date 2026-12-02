@@ -120,3 +120,10 @@ func SessionCookie(value string) *http.Cookie {
 		Secure:   true,
 	}
 }
+
+func SetCookie(w http.ResponseWriter, name, value string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: 600,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+}

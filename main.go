@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"summa/internal/db"
+	"summa/internal/security"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -21,10 +22,12 @@ import (
 )
 
 type App struct {
-	nc      *nats.Conn
-	kv      jetstream.KeyValue
-	sqlDB   *sql.DB
-	queries *db.Queries
+	nc       *nats.Conn
+	kv       jetstream.KeyValue
+	sqlDB    *sql.DB
+	queries  *db.Queries
+	sessions jetstream.KeyValue
+	oidc     *security.OIDC
 }
 
 func main() {
@@ -89,8 +92,19 @@ func appInit() (*App, func(), error) {
 		return nil, nil, fmt.Errorf("migrating: %w", err)
 	}
 
+	o, err := security.OIDCInit(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	s, err := security.SessionManagerInit(nc)
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("starting sessions: %w", err)
+	}
+
 	store := db.New(sqldb)
-	return &App{nc: nc, kv: kv, sqlDB: sqldb, queries: store}, cleanup, nil
+	return &App{nc: nc, kv: kv, sqlDB: sqldb, queries: store, sessions: s, oidc: o}, cleanup, nil
 }
 
 //go:embed internal/db/migrations/*.sql

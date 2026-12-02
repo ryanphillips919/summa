@@ -40,6 +40,12 @@ type Entry struct {
 	Amount        int64
 }
 
+type Invitation struct {
+	TokenHash      []byte
+	OrganizationID int64
+	ExpiresAt      string
+}
+
 type Invoice struct {
 	ID                  int64
 	OrganizationID      int64
@@ -71,7 +77,12 @@ type Transaction struct {
 }
 
 type User struct {
-	ID    int64
-	Email string
-	Name  string
+	ID              int64
+	OrganizationID  int64
+	Role            string
+	Name            string
+	Email           string
+	EmailVerifiedAt sql.NullString
+	PasswordHash    sql.NullString
+	GoogleSub       sql.NullString
 }

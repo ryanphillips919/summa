@@ -1,0 +1,67 @@
+/* auth.css — login and signup pages. Loaded after summa.css, which supplies
+   the document font, colours and box-sizing. The navy brand panel mirrors
+   .sidebar; the form card mirrors .panel. */
+
+/* ---------- frame: brand panel + form area (like sidebar + .summa-main) ---------- */
+.auth-shell { display: grid; grid-template-columns: minmax(320px, 40%) minmax(0, 1fr); min-height: 100vh; }
+.auth-brand { background: linear-gradient(180deg, #0f3556, #0a2945); color: #f8fbff; display: flex; flex-direction: column; height: 100vh; justify-content: space-between; padding: 32px clamp(26px, 4vw, 52px) 30px; position: sticky; top: 0; }
+.auth-wordmark { display: block; text-decoration: none; }
+.auth-wordmark img { display: block; height: auto; max-width: 155px; width: 100%; }
+.auth-pitch-label { color: #8fa8bf; font-size: .64rem; font-weight: 800; letter-spacing: .1em; margin: 0 0 12px; text-transform: uppercase; }
+.auth-pitch h2 { color: #fff; font-size: clamp(1.5rem, 2.4vw, 2.1rem); letter-spacing: -.04em; line-height: 1.15; margin: 0 0 12px; max-width: 15em; }
+.auth-pitch p { color: #dce7f3; font-size: .95rem; line-height: 1.5; margin: 0; max-width: 26em; }
+.auth-brand-footer { border-top: 1px solid #355672; color: #8fa8bf; font-size: .76rem; margin: 0; padding-top: 14px; }
+.auth-main { align-items: center; display: flex; justify-content: center; padding: 37px clamp(22px, 4vw, 58px) 52px; }
+
+/* ---------- card (same as .panel / .metric-card) ---------- */
+.auth-card { background: #fff; border: 1px solid #e6e8e4; border-radius: 12px; box-shadow: 0 3px 12px #173a5810; max-width: 450px; padding: 32px 30px 26px; width: 100%; }
+.eyebrow { color: #008265; font-size: .74rem; font-weight: 760; letter-spacing: .075em; margin: 0 0 8px; text-transform: uppercase; }
+.auth-card h1 { color: #102e53; font-size: clamp(1.6rem, 2.6vw, 1.95rem); letter-spacing: -.045em; line-height: 1.1; margin: 0 0 7px; }
+.subtitle { color: #607390; font-size: 1rem; margin: 0 0 24px; }
+
+/* ---------- Sign in with Google ----------
+   The image is Google's own pre-approved button (light theme, square), used
+   unmodified and only scaled. The link just centres it and adds hover/focus. */
+.google-button { border-radius: 5px; display: block; margin: 0 auto; transition: box-shadow .15s; width: fit-content; }
+.google-button img { display: block; height: 47px; width: auto; }
+.google-button:hover { box-shadow: 0 3px 12px #173a5830; }
+.google-button:focus-visible { outline: 2px solid #008864; outline-offset: 3px; }
+
+/* ---------- "or" divider ---------- */
+.auth-divider { align-items: center; color: #69809c; display: flex; font-size: .65rem; font-weight: 760; gap: 14px; letter-spacing: .04em; margin: 22px 0 20px; text-transform: uppercase; }
+.auth-divider::before, .auth-divider::after { background: #dfe7ed; content: ""; flex: 1; height: 1px; }
+
+/* ---------- form ---------- */
+.auth-form { display: grid; gap: 14px; }
+.field-row { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field { display: grid; gap: 6px; }
+.field label { color: #526a89; font-size: .82rem; font-weight: 700; }
+.field input { background: #fff; border: 1px solid #d7e0ea; border-radius: 8px; color: #122f54; font: inherit; min-height: 47px; padding: 0 13px; width: 100%; }
+.field input:hover { border-color: #b9c9d5; }
+.field input:focus { border-color: #008864; outline: 2px solid #008864; outline-offset: -2px; }
+.field small { color: #7a8ca1; font-size: .68rem; }
+
+/* primary button (same as .new-button) */
+.auth-form button { align-items: center; background: #008864; border: 1px solid #007556; border-radius: 8px; box-shadow: 0 6px 13px #007a5a30; color: #fff; display: inline-flex; font-weight: 700; justify-content: center; margin-top: 6px; min-height: 47px; padding: 0 15px; width: 100%; }
+.auth-form button:hover { background: #006f52; }
+.auth-form button:focus-visible { outline: 2px solid #008864; outline-offset: 3px; }
+
+/* ---------- server messages (Datastar patches into #indicator) ---------- */
+#indicator:not(:empty) { background: #fde7e7; border-radius: 8px; color: #b42318; font-size: .82rem; font-weight: 700; margin-top: 16px; padding: 10px 13px; }
+
+/* ---------- footer link (same as .panel-heading a) ---------- */
+.auth-switch { border-top: 1px solid #edf1f3; color: #607390; font-size: .84rem; margin: 22px 0 0; padding-top: 16px; text-align: center; }
+.auth-switch a { color: #008361; font-weight: 720; text-decoration: none; }
+.auth-switch a:hover { text-decoration: underline; }
+
+/* ---------- responsive (same breakpoint as summa.css) ---------- */
+@media (max-width: 860px) {
+  .auth-shell { display: block; }
+  /* Brand panel collapses to the same bar as .mobile-header. */
+  .auth-brand { align-items: center; background: #0f3556; flex-direction: row; height: 62px; padding: 0 18px; z-index: 10; }
+  .auth-wordmark img { max-width: 132px; }
+  .auth-pitch, .auth-brand-footer { display: none; }
+  .auth-main { align-items: flex-start; padding: 27px 18px 38px; }
+  .auth-card { padding: 26px 20px 22px; }
+}
+@media (max-width: 480px) { .field-row { grid-template-columns: 1fr; } }
