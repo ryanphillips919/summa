@@ -1,15 +1,23 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
-	"os"
 
 	"summa/internal/analytics"
+	"summa/internal/db"
 	"summa/views"
 
 	"github.com/go-chi/chi/v5"
+)
+
+// One organization until auth exists.
+const (
+	analyticsOrgID  = 1
+	analyticsDBPath = "data/summa.db"
 )
 
 // analyticsRoutes is the dashboard page, mounted at /analytics.
@@ -25,15 +33,7 @@ func (a *App) analyticsRoutes() chi.Router {
 func (a *App) analyticsAPIRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", a.analyticsHandler)
-	r.Get("/demo", a.analyticsDemoHandler)
-	r.Post("/run", a.analyticsRunHandler)
 	return r
-}
-
-type analyticsResponse struct {
-	analytics.Response
-	CashMovements      []analytics.CashMovement `json:"cash_movements"`
-	OpeningCashBalance float64                  `json:"opening_cash_balance"`
 }
 
 func (a *App) analyticsPageHandler(w http.ResponseWriter, r *http.Request) {
@@ -43,82 +43,58 @@ func (a *App) analyticsPageHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) analyticsHandler(w http.ResponseWriter, r *http.Request) {
-	// One organization until auth exists.
-	source := analytics.DatabaseCashDataSource{DB: a.sqlDB, OrganizationID: 1}
-	snapshot, err := source.LoadCashSnapshot(r.Context())
+	currentTransactionID, err := a.queries.LatestTransactionID(r.Context(), analyticsOrgID)
 	if err != nil {
-		log.Printf("load analytics data: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "analytics data is unavailable")
+		log.Printf("read latest ledger transaction: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "analytics could not load")
 		return
 	}
 
-	result, err := analytics.Run(r.Context(), analytics.Request{
-		CashMovements:      snapshot.Movements,
-		ForecastDays:       snapshot.ForecastDays,
-		OpeningCashBalance: snapshot.OpeningCashBalance,
-	})
+	run, err := a.queries.GetAnalyticsRun(r.Context(), analyticsOrgID)
+	if errors.Is(err, sql.ErrNoRows) ||
+		(err == nil && currentTransactionID > run.SourceTransactionID) {
+		result, runErr := analytics.RunDatabase(r.Context(), analyticsDBPath, analyticsOrgID, 30, 120)
+		if errors.Is(runErr, analytics.ErrNoCashMovements) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if runErr != nil {
+			log.Printf("run analytics: %v", runErr)
+			writeJSONError(w, http.StatusInternalServerError, "analytics could not run")
+			return
+		}
+
+		var analysis struct {
+			SourceTransactionID int64 `json:"source_transaction_id"`
+			ForecastDays        int64 `json:"forecast_days"`
+			ObservationDays     int64 `json:"observation_days"`
+			Summary             struct {
+				ForecastModel string `json:"forecast_model"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal(result, &analysis); err != nil {
+			log.Printf("decode analytics result: %v", err)
+			writeJSONError(w, http.StatusInternalServerError, "analytics returned an invalid result")
+			return
+		}
+
+		run, err = a.queries.UpsertAnalyticsRun(r.Context(), db.UpsertAnalyticsRunParams{
+			OrganizationID:      analyticsOrgID,
+			SourceTransactionID: analysis.SourceTransactionID,
+			ForecastDays:        analysis.ForecastDays,
+			ObservationDays:     analysis.ObservationDays,
+			Model:               analysis.Summary.ForecastModel,
+			ResultJson:          string(result),
+		})
+	}
 	if err != nil {
-		log.Printf("run analytics: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "analytics could not run")
+		log.Printf("read analytics run: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "analytics could not load")
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(analyticsResponse{
-		Response:           result,
-		CashMovements:      snapshot.Movements,
-		OpeningCashBalance: snapshot.OpeningCashBalance,
-	})
-}
-
-func (a *App) analyticsDemoHandler(w http.ResponseWriter, r *http.Request) {
-	fixture, err := os.ReadFile("analytics/data/demo_cash_movements.json")
-	if err != nil {
-		log.Printf("read analytics demo fixture: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "analytics demo data is unavailable")
-		return
-	}
-
-	var request analytics.Request
-	if err := json.Unmarshal(fixture, &request); err != nil {
-		log.Printf("decode analytics demo fixture: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "analytics demo data is invalid")
-		return
-	}
-
-	result, err := analytics.Run(r.Context(), request)
-	if err != nil {
-		log.Printf("run analytics demo: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "analytics demo could not run")
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(analyticsResponse{
-		Response:           result,
-		CashMovements:      request.CashMovements,
-		OpeningCashBalance: request.OpeningCashBalance,
-	})
-}
-
-func (a *App) analyticsRunHandler(w http.ResponseWriter, r *http.Request) {
-	var request analytics.Request
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid analytics request: "+err.Error())
-		return
-	}
-
-	result, err := analytics.Run(r.Context(), request)
-	if err != nil {
-		log.Printf("analytics request failed: %v", err)
-		writeJSONError(w, http.StatusUnprocessableEntity, "analytics could not process these cash movements")
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result)
+	_, _ = w.Write([]byte(run.ResultJson))
 }
 
 func writeJSONError(w http.ResponseWriter, status int, message string) {
