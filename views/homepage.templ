@@ -1,5 +1,13 @@
 package views
 
+import (
+	"fmt"
+	"strconv"
+
+	"summa/internal/db"
+	"summa/internal/ledger"
+)
+
 // DashboardData is a presentation-specific view model. For the demo it uses
 // sample data; later its values can be assembled from ledger queries and the
 // analytics service without changing the template.
@@ -15,25 +23,136 @@ type DashboardData struct {
 	Activity     []DashboardActivity
 }
 
-type DashboardMetric struct{ Label, Value, Change, Direction, Tone string }
+// DashboardMetric is one summary card. Trend (month-end values in cents,
+// oldest first) and Accounts fill the card's detail popup.
+type DashboardMetric struct {
+	Key, Label, Value, Change, Direction, Tone string
+	Trend                                      []int64
+	Accounts                                   []db.AccountTotalsRow
+}
+
 type CloseTask struct{ Label, Detail, State, Mark string }
 type ReviewItem struct{ Level, Title, Detail string }
 type AgingBucket struct{ Label, Amount, Customers, Tone string }
 type OverdueInvoice struct{ Customer, Number, Amount string }
 type DashboardActivity struct{ Date, Kind, Description, Amount, Tone string }
 
+// trendMonths labels a metric's six-month trend, oldest first.
+var trendMonths = []string{"Apr", "May", "Jun", "Jul", "Aug", "Sep"}
+
+// formatCents renders cents as whole dollars: "$125,430", or "−$41,320".
+func formatCents(cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign, cents = "−", -cents
+	}
+	digits := strconv.FormatInt((cents+50)/100, 10)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return sign + "$" + digits
+}
+
+// breakdownAmount is an account's balance from ledger.Balance, as shown in a
+// breakdown. Expenses are subtracted from revenue in the net income
+// breakdown, so they're shown negative.
+func breakdownAmount(account db.AccountTotalsRow) int64 {
+	balance := ledger.Balance(account.Type, account.Debits, account.Credits)
+	if account.Type == "expense" {
+		return -balance
+	}
+	return balance
+}
+
+func breakdownTotal(accounts []db.AccountTotalsRow) int64 {
+	var total int64
+	for _, account := range accounts {
+		total += breakdownAmount(account)
+	}
+	return total
+}
+
+// recentTrend keeps the months trendMonths can label, so a longer trend
+// can't index past it.
+func recentTrend(trend []int64) []int64 {
+	return trend[max(0, len(trend)-len(trendMonths)):]
+}
+
+// trendMonth labels the i-th value of a trend that ends in the latest month.
+func trendMonth(trend []int64, i int) string {
+	return trendMonths[len(trendMonths)-len(trend)+i]
+}
+
+// trendBarStyle sizes a bar relative to the largest month in the trend.
+func trendBarStyle(trend []int64, cents int64) templ.SafeCSS {
+	largest := int64(1)
+	for _, month := range trend {
+		largest = max(largest, month)
+	}
+	return templ.SafeCSS(fmt.Sprintf("height:%d%%", max(4, cents*100/largest)))
+}
+
+// trendSummary describes the bar chart for screen readers, e.g.
+// "Cash position by month: Apr $92,400, May $98,150, …".
+func trendSummary(label string, trend []int64) string {
+	summary := label + " by month:"
+	for i, cents := range recentTrend(trend) {
+		if i > 0 {
+			summary += ","
+		}
+		summary += " " + trendMonth(recentTrend(trend), i) + " " + formatCents(cents)
+	}
+	return summary
+}
+
+func metricPeriod(key string) string {
+	if key == "net-income" {
+		return "Sep 1 – Sep 30, 2026"
+	}
+	return "As of Sep 30, 2026"
+}
+
+func breakdownHeading(key string) string {
+	switch key {
+	case "receivables":
+		return "By invoice age"
+	case "net-income":
+		return "How it's calculated"
+	default:
+		return "By account"
+	}
+}
+
+// metricExplanation is the plain-language text behind a metric's "i".
+func metricExplanation(key string) string {
+	switch key {
+	case "cash":
+		return "The money your business has available right now across its bank accounts. It goes up when customers pay you and down when you pay bills, payroll and other expenses."
+	case "receivables":
+		return "Money customers owe you for invoices you've already sent. It becomes cash when they pay. The older an invoice gets, the less likely it is to be paid, so keep an eye on the later age groups."
+	case "payables":
+		return "Money you owe vendors for bills you've received but haven't paid yet. It becomes a cash outflow when you pay those bills."
+	case "net-income":
+		return "Your profit for the period: revenue minus the costs and expenses of earning it. It isn't the same as cash, because sales and expenses count when they happen, not when money changes hands."
+	}
+	return ""
+}
+
 
 templ HomePage(d DashboardData) {
-	@SummaShell(SummaPageMeta{Title: "Dashboard · Summa", Description: "Summa accounting dashboard", ActiveNav: "dashboard", Stylesheet: "/assets/homepage.css"}, HomePageContent(d))
+	@SummaShell(SummaPageMeta{Title: "Dashboard · Summa", Description: "Summa accounting dashboard", ActiveNav: "dashboard", Stylesheet: "/assets/homepage.css", ModuleScript: "/assets/dashboard.js"}, HomePageContent(d))
 }
 
 templ HomePageContent(d DashboardData) {
 	<header class="dashboard-header"><div><p class="eyebrow">{ d.Organization }</p><h1>Good morning, { d.UserName }</h1><p class="subtitle">Here’s what’s happening with your books today.</p></div><div class="header-actions"><button class="period-button" type="button"><i data-lucide="calendar"></i> { d.Period } <span><i data-lucide="chevron-down"></i></span></button><button class="new-button" type="button"><i data-lucide="plus"></i> New <span><i data-lucide="chevron-down"></i></span></button></div></header>
 	<section class="metrics" aria-label="Financial summary">
 		for _, metric := range d.Metrics {
-			<article class="metric-card"><p class="metric-label">{ metric.Label }</p><p class="metric-value">{ metric.Value }</p><p class={ "metric-change " + metric.Tone }><span>{ metric.Direction }</span>{ metric.Change }</p></article>
+			<button class="metric-card" type="button" aria-haspopup="dialog" data-dialog={ "detail-" + metric.Key }><span class="metric-label">{ metric.Label }</span><span class="metric-value">{ metric.Value }</span><span class={ "metric-change " + metric.Tone }><span>{ metric.Direction }</span>{ metric.Change }</span><span class="metric-more">View details →</span></button>
 		}
 	</section>
+	for _, metric := range d.Metrics {
+		@MetricDetailDialog(metric, d.Aging)
+	}
 	<section class="content-columns">
 		<div class="dashboard-column">
 			<article class="panel cash-panel"><div class="panel-heading"><div><h2>Cash flow</h2><p>Inflows and outflows by month</p></div><div class="chart-key"><span><i class="key-bar inflow"></i>In</span><span><i class="key-bar outflow"></i>Out</span></div></div><div class="bar-chart" role="img" aria-label="Monthly cash flow bar chart from April through September"><div class="bar-y"><span>$60K</span><span>$40K</span><span>$20K</span><span>$0</span></div><div class="bars"><div class="month"><div class="bar-pair"><i class="bar in" style="height:55%"></i><i class="bar out" style="height:37%"></i></div><span>Apr</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:62%"></i><i class="bar out" style="height:43%"></i></div><span>May</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:76%"></i><i class="bar out" style="height:51%"></i></div><span>Jun</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:67%"></i><i class="bar out" style="height:46%"></i></div><span>Jul</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:88%"></i><i class="bar out" style="height:58%"></i></div><span>Aug</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:81%"></i><i class="bar out" style="height:49%"></i></div><span>Sep</span></div></div></div></article>
@@ -65,4 +184,59 @@ templ HomePageContent(d DashboardData) {
 			</tbody></table></div></article>
 		</div>
 	</section>
+}
+
+// MetricDetailDialog is the popup behind a metric card, opened by
+// assets/dashboard.js. Receivables are broken down by the dashboard's aging
+// buckets; the other metrics by the accounts behind them.
+templ MetricDetailDialog(m DashboardMetric, aging []AgingBucket) {
+	<dialog class="detail-dialog" id={ "detail-" + m.Key } aria-labelledby={ "detail-title-" + m.Key }>
+		<form method="dialog"><button class="detail-close" aria-label="Close details">×</button></form>
+		<div class="detail-content">
+			<p class="eyebrow">{ metricPeriod(m.Key) }</p>
+			<details class="detail-info">
+				<summary><h2 id={ "detail-title-" + m.Key }>{ m.Label }</h2><span class="info-icon" aria-hidden="true">i</span></summary>
+				<p class="detail-explanation">{ metricExplanation(m.Key) }</p>
+			</details>
+			<p class="detail-value">{ m.Value }</p>
+			<section class="detail-section">
+				<h3>Last 6 months</h3>
+				<div class="trend-chart" role="img" aria-label={ trendSummary(m.Label, m.Trend) }>
+					{{ trend := recentTrend(m.Trend) }}
+					for i, cents := range trend {
+						<div class={ "trend-month", templ.KV("current", i == len(trend)-1) }><span class="trend-bar" style={ trendBarStyle(trend, cents) }><span class="trend-tip">{ formatCents(cents) }</span></span><span class="trend-label">{ trendMonth(trend, i) }</span></div>
+					}
+				</div>
+			</section>
+			<section class="detail-section">
+				<h3>{ breakdownHeading(m.Key) }</h3>
+				<div class="breakdown">
+					if m.Key == "receivables" {
+						for _, bucket := range aging {
+							<div class="breakdown-row"><span><strong>{ bucket.Label }</strong><small>{ bucket.Customers }</small></span><span class="breakdown-amount">{ bucket.Amount }</span></div>
+						}
+					}
+					// Expenses are listed after everything else, so net income reads as
+					// revenue first, then the costs taken away from it.
+					for _, account := range m.Accounts {
+						if account.Type != "expense" {
+							<div class="breakdown-row"><strong>{ account.Name }</strong><span class={ "breakdown-amount", templ.KV("negative", breakdownAmount(account) < 0) }>{ formatCents(breakdownAmount(account)) }</span></div>
+						}
+					}
+					for _, account := range m.Accounts {
+						if account.Type == "expense" {
+							<div class="breakdown-row"><strong>{ account.Name }</strong><span class={ "breakdown-amount", templ.KV("negative", breakdownAmount(account) < 0) }>{ formatCents(breakdownAmount(account)) }</span></div>
+						}
+					}
+					// Receivables' aging amounts are display text, so its total is the card's value.
+					if m.Key == "receivables" {
+						<div class="breakdown-row breakdown-total"><strong>Total</strong><strong>{ m.Value }</strong></div>
+					} else {
+						<div class="breakdown-row breakdown-total"><strong>Total</strong><strong>{ formatCents(breakdownTotal(m.Accounts)) }</strong></div>
+					}
+				</div>
+			</section>
+			<p class="detail-note">Sample data. These figures will come from the ledger once reports are connected.</p>
+		</div>
+	</dialog>
 }
