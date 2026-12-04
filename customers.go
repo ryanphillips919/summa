@@ -71,6 +71,12 @@ func (a *App) customerWriteHandler(w http.ResponseWriter, r *http.Request, updat
 	name := strings.TrimSpace(r.FormValue("name"))
 	emailValue := strings.TrimSpace(r.FormValue("email"))
 	email := sql.NullString{String: emailValue, Valid: emailValue != ""}
+	phoneValue := strings.TrimSpace(r.FormValue("phone"))
+	phone := sql.NullString{String: phoneValue, Valid: phoneValue != ""}
+	contactValue := strings.TrimSpace(r.FormValue("contact_person"))
+	contact := sql.NullString{String: contactValue, Valid: contactValue != ""}
+	notesValue := strings.TrimSpace(r.FormValue("notes"))
+	notes := sql.NullString{String: notesValue, Valid: notesValue != ""}
 	var id int64
 	var err error
 	if update {
@@ -84,9 +90,9 @@ func (a *App) customerWriteHandler(w http.ResponseWriter, r *http.Request, updat
 	if name == "" {
 		message = "Name is required."
 	} else if update {
-		_, err = a.queries.UpdateCustomer(r.Context(), db.UpdateCustomerParams{Name: name, Email: email, OrganizationID: a.orgID, ID: id})
+		_, err = a.queries.UpdateCustomer(r.Context(), db.UpdateCustomerParams{Name: name, Email: email, Phone: phone, ContactPerson: contact, Notes: notes, OrganizationID: a.orgID, ID: id})
 	} else {
-		_, err = a.queries.CreateCustomer(r.Context(), db.CreateCustomerParams{OrganizationID: a.orgID, Name: name, Email: email})
+		_, err = a.queries.CreateCustomer(r.Context(), db.CreateCustomerParams{OrganizationID: a.orgID, Name: name, Email: email, Phone: phone, ContactPerson: contact, Notes: notes})
 	}
 	if err != nil {
 		message = "Could not save customer."
@@ -97,7 +103,7 @@ func (a *App) customerWriteHandler(w http.ResponseWriter, r *http.Request, updat
 			http.Error(w, message, http.StatusInternalServerError)
 			return
 		}
-		views.CustomersPage(customers, db.Customer{ID: id, Name: name, Email: email}, message).Render(r.Context(), w)
+		views.CustomersPage(customers, db.Customer{ID: id, Name: name, Email: email, Phone: phone, ContactPerson: contact, Notes: notes}, message).Render(r.Context(), w)
 		return
 	}
 	message = "Customer saved."

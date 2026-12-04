@@ -20,6 +20,9 @@ type Customer struct {
 	OrganizationID int64
 	Name           string
 	Email          sql.NullString
+	Phone          sql.NullString
+	ContactPerson  sql.NullString
+	Notes          sql.NullString
 }
 
 type Entry struct {

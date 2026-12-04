@@ -45,3 +45,34 @@ func TestCustomersBelongToOrganizations(t *testing.T) {
 		t.Errorf("got customer %+v, want %+v", customers[0], firstCustomer)
 	}
 }
+
+func TestCustomerDetailsCanBeSavedAndCleared(t *testing.T) {
+	queries := New(newTestDB(t))
+	org, err := queries.CreateOrganization(t.Context(), "Organization")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := sql.NullString{String: "555-0101", Valid: true}
+	contact := sql.NullString{String: "Alex", Valid: true}
+	notes := sql.NullString{String: "Email invoices", Valid: true}
+	customer, err := queries.CreateCustomer(t.Context(), CreateCustomerParams{
+		Name: "Customer", Phone: phone, ContactPerson: contact, Notes: notes, OrganizationID: org.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if customer.Phone != phone || customer.ContactPerson != contact || customer.Notes != notes {
+		t.Fatalf("customer details were not saved: %+v", customer)
+	}
+	_, err = queries.UpdateCustomer(t.Context(), UpdateCustomerParams{OrganizationID: org.ID, ID: customer.ID, Name: "Renamed", Phone: phone, ContactPerson: contact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := queries.GetCustomer(t.Context(), GetCustomerParams{OrganizationID: org.ID, ID: customer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Phone != phone || got.ContactPerson != contact || got.Notes.Valid {
+		t.Errorf("customer details were not updated: %+v", got)
+	}
+}

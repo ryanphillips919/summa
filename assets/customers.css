@@ -5,9 +5,11 @@
 .customer-panel h2 { font-size: 1.1rem; margin: 0 0 16px; }
 .customer-panel form { display: grid; gap: 12px; }
 .customer-panel label { display: grid; gap: 5px; }
-.customer-panel input, .customer-panel select { border: 1px solid #9caebc; border-radius: 5px; font: inherit; padding: 8px; }
+.customer-panel input, .customer-panel select, .customer-panel textarea { border: 1px solid #9caebc; border-radius: 5px; font: inherit; padding: 8px; }
 .customer-actions { display: flex; gap: 8px; }
 .customer-panel button, .customer-panel a { background: #087a63; border: 0; border-radius: 5px; color: white; padding: 8px 12px; text-decoration: none; }
 .customer-panel ul { list-style: none; margin: 0; padding: 0; }
 .customer-panel li { align-items: center; border-top: 1px solid #e5ebef; display: flex; gap: 12px; justify-content: space-between; padding: 12px 0; }
 .customer-panel li span { color: #577087; display: block; overflow-wrap: anywhere; }
+.customer-details { min-width: 0; }
+.customer-notes { white-space: pre-wrap; }

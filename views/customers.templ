@@ -42,6 +42,9 @@ templ CustomerForm(customer db.Customer) {
 		<form method="post" action={ templ.URL(customerSaveURL(customer.ID)) }>
 			<label>Name <input type="text" name="name" value={ customer.Name } required/></label>
 			<label>Email <input type="email" name="email" value={ customer.Email.String }/></label>
+			<label>Phone <input type="tel" name="phone" value={ customer.Phone.String }/></label>
+			<label>Contact person <input type="text" name="contact_person" value={ customer.ContactPerson.String }/></label>
+			<label>Notes <textarea name="notes" rows="3">{ customer.Notes.String }</textarea></label>
 			<div class="customer-actions">
 				<button type="submit">Save customer</button>
 				if customer.ID != 0 {
@@ -68,7 +71,21 @@ templ CustomerList(customers []db.Customer) {
 			<ul>
 				for _, customer := range customers {
 					<li>
-						<div><strong>{ customer.Name }</strong><span>{ customer.Email.String }</span></div>
+						<div class="customer-details">
+							<strong>{ customer.Name }</strong>
+							if customer.Email.Valid {
+								<span>Email: { customer.Email.String }</span>
+							}
+							if customer.Phone.Valid {
+								<span>Phone: { customer.Phone.String }</span>
+							}
+							if customer.ContactPerson.Valid {
+								<span>Contact: { customer.ContactPerson.String }</span>
+							}
+							if customer.Notes.Valid {
+								<span class="customer-notes">Notes: { customer.Notes.String }</span>
+							}
+						</div>
 						<a href={ templ.URL(fmt.Sprintf("/customers/%d/edit", customer.ID)) }>Edit</a>
 					</li>
 				}
