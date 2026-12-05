@@ -16,8 +16,7 @@ import (
 
 // One organization until auth exists.
 const (
-	analyticsOrgID  = 1
-	analyticsDBPath = "data/summa.db"
+	analyticsOrgID = 1
 )
 
 // analyticsRoutes is the dashboard page, mounted at /analytics.
@@ -53,7 +52,7 @@ func (a *App) analyticsHandler(w http.ResponseWriter, r *http.Request) {
 	run, err := a.queries.GetAnalyticsRun(r.Context(), analyticsOrgID)
 	if errors.Is(err, sql.ErrNoRows) ||
 		(err == nil && currentTransactionID > run.SourceTransactionID) {
-		result, runErr := analytics.RunDatabase(r.Context(), analyticsDBPath, analyticsOrgID, 30, 120)
+		result, runErr := analytics.RunDatabase(r.Context(), a.dbPath, analyticsOrgID, 30, 120)
 		if errors.Is(runErr, analytics.ErrNoCashMovements) {
 			w.WriteHeader(http.StatusNoContent)
 			return

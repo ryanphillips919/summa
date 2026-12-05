@@ -15,6 +15,10 @@ const elements = {
   cashSummary: document.getElementById("cash-summary"),
   chartNote: document.getElementById("chart-note"),
   chartTitle: document.getElementById("chart-title"),
+  detailClose: document.getElementById("analytics-detail-close"),
+  detailContent: document.getElementById("analytics-detail-content"),
+  detailDialog: document.getElementById("analytics-detail-dialog"),
+  detailTitle: document.getElementById("analytics-detail-title"),
   error: document.getElementById("error"),
   flowView: document.getElementById("flow-view"),
   findings: document.getElementById("anomalies"),
@@ -25,13 +29,14 @@ const elements = {
 let activeView = "balance";
 let analyticsData;
 
-function card(label, value, detail, tone = "") {
+function card(id, label, value, detail, tone = "") {
   return `
-    <article class="analytics-card">
+    <button class="analytics-card analytics-card-button ${tone}" type="button" data-summary-card="${id}" aria-haspopup="dialog">
       <p class="analytics-card-label">${label}</p>
       <p class="analytics-card-value">${value}</p>
-      <p class="analytics-card-detail ${tone}">${detail}</p>
-    </article>
+      <p class="analytics-card-detail">${detail}</p>
+      <span class="analytics-card-action">View details <span aria-hidden="true">→</span></span>
+    </button>
   `;
 }
 
@@ -44,9 +49,11 @@ function dateLabel(date) {
 
 function projectedBalances(data, openingCashBalance) {
   let balance = openingCashBalance;
+
   data.daily_cash_flow.forEach((point) => {
     balance += point.net_cash_flow;
   });
+
   return data.forecast.map((point) => {
     balance += point.predicted_net_cash_flow;
     return { date: point.date, balance };
@@ -69,18 +76,143 @@ function renderSummary(data) {
   const balances = projectedBalances(data, openingCashBalance);
   const ending = balances.at(-1);
   const lowest = balances.reduce(
-    (lowestBalance, point) => 
+    (lowestBalance, point) =>
       point.balance < lowestBalance.balance ? point : lowestBalance,
     ending,
   );
   const reviewCount = data.summary.anomaly_count;
 
   elements.summary.innerHTML = [
-    card("Cash at start", money.format(openingCashBalance), "Opening balance for this view"),
-    card("Expected cash at end", money.format(ending.balance), `By ${dateLabel(ending.date)}`),
-    card("Lowest expected balance", money.format(lowest.balance), `Expected on ${dateLabel(lowest.date)}`, lowest.balance < 0 ? "attention" : "good"),
-    card("Needs attention", reviewCount ? `${reviewCount} item${reviewCount === 1 ? "" : "s"}` : "All clear", reviewCount ? "Review the items below" : "No unusual entries found", reviewCount ? "attention" : "good"),
+    card(
+      "opening",
+      "Cash at start",
+      money.format(openingCashBalance),
+      "Opening balance for this view",
+      "is-neutral",
+    ),
+    card(
+      "ending",
+      "Expected cash at end",
+      money.format(ending.balance),
+      `By ${dateLabel(ending.date)}`,
+      ending.balance < 0 ? "is-risk" : "is-positive",
+    ),
+    card(
+      "lowest",
+      "Lowest expected balance",
+      money.format(lowest.balance),
+      `Expected on ${dateLabel(lowest.date)}`,
+      lowest.balance < 0 ? "is-risk" : "is-positive",
+    ),
+    card(
+      "review",
+      "Needs attention",
+      reviewCount
+        ? `${reviewCount} item${reviewCount === 1 ? "" : "s"}`
+        : "All clear",
+      reviewCount ? "Review the items below" : "No unusual entries found",
+      reviewCount ? "is-watch" : "is-positive",
+    ),
   ].join("");
+}
+
+function summaryDetail(cardID) {
+  const openingCashBalance = Number(analyticsData.opening_cash_balance);
+  const balances = projectedBalances(analyticsData, openingCashBalance);
+  const ending = balances.at(-1);
+  const lowest = balances.reduce(
+    (lowestBalance, point) =>
+      point.balance < lowestBalance.balance ? point : lowestBalance,
+    ending,
+  );
+
+  const recordedNetCash = analyticsData.daily_cash_flow.reduce(
+    (total, point) => total + point.net_cash_flow,
+    0,
+  );
+
+  const projectedNetCash = analyticsData.forecast.reduce(
+    (total, point) => total + point.predicted_net_cash_flow,
+    0,
+  );
+
+  if (cardID === "opening") {
+    return {
+      title: "Cash at start",
+      content: `
+        <p>This is the recorded cash balance at the start of the analytics window. It is the baseline for the chart and every projected balance.</p>
+        <dl class="analytics-detail-list">
+          <div><dt>Opening cash</dt><dd>${money.format(openingCashBalance)}</dd></div>
+          <div><dt>Recorded cash movement in this view</dt><dd>${money.format(recordedNetCash)}</dd></div>
+        </dl>
+      `,
+    };
+  }
+
+  if (cardID === "ending") {
+    return {
+      title: "Expected cash at end",
+      content: `
+        <p>This is the estimated cash balance on ${dateLabel(ending.date)}. It combines the starting balance, recorded activity, and the next ${analyticsData.forecast.length} days of forecasted cash flow.</p>
+        <dl class="analytics-detail-list">
+          <div><dt>Starting cash</dt><dd>${money.format(openingCashBalance)}</dd></div>
+          <div><dt>Recorded activity</dt><dd>${money.format(recordedNetCash)}</dd></div>
+          <div><dt>Forecasted activity</dt><dd>${money.format(projectedNetCash)}</dd></div>
+          <div><dt>Expected cash at end</dt><dd>${money.format(ending.balance)}</dd></div>
+        </dl>
+      `,
+    };
+  }
+
+  if (cardID === "lowest") {
+    const message = lowest.balance < 0
+      ? "This forecast falls below zero, so it is a signal to review upcoming spending, receivables, or your available cash reserve."
+      : "The forecast stays above zero during the selected period. This is still the point with the least room for unexpected spending.";
+
+    return {
+      title: "Lowest expected balance",
+      content: `
+        <p>${message}</p>
+        <dl class="analytics-detail-list">
+          <div><dt>Lowest projected balance</dt><dd>${money.format(lowest.balance)}</dd></div>
+          <div><dt>Expected date</dt><dd>${dateLabel(lowest.date)}</dd></div>
+        </dl>
+      `,
+    };
+  }
+
+  const amountOutliers = analyticsData.anomalies.filter(
+    (item) => item.type === "amount_outlier",
+  ).length;
+
+  const possibleDuplicates = analyticsData.anomalies.filter(
+    (item) => item.type === "potential_duplicate",
+  ).length;
+
+  const total = analyticsData.summary.anomaly_count;
+  const message = total
+    ? "These entries differ from usual spending patterns or may be repeated. They are prompts to review—not automatic corrections."
+    : "No unusual entries were identified in the recorded activity for this view.";
+
+  return {
+    title: "Needs attention",
+    content: `
+      <p>${message}</p>
+      <dl class="analytics-detail-list">
+        <div><dt>Unusual amounts</dt><dd>${amountOutliers}</dd></div>
+        <div><dt>Possible duplicates</dt><dd>${possibleDuplicates}</dd></div>
+      </dl>
+      ${total ? '<a class="analytics-detail-link" href="#review-queue">Go to review queue <span aria-hidden="true">↓</span></a>' : ""}
+    `,
+  };
+}
+
+function showSummaryDetail(cardID) {
+  const detail = summaryDetail(cardID);
+
+  elements.detailTitle.textContent = detail.title;
+  elements.detailContent.innerHTML = detail.content;
+  elements.detailDialog.showModal();
 }
 
 function renderFindings(anomalies) {
@@ -162,6 +294,36 @@ elements.balanceView.addEventListener("click", () => {
 
 elements.flowView.addEventListener("click", () => {
   selectView("flow");
+});
+
+elements.summary.addEventListener("click", (event) => {
+  const summaryCard = event.target.closest("[data-summary-card]");
+
+  if (summaryCard) {
+    showSummaryDetail(summaryCard.dataset.summaryCard);
+  }
+});
+
+elements.detailClose.addEventListener("click", () => {
+  elements.detailDialog.close();
+});
+
+elements.detailDialog.addEventListener("click", (event) => {
+  const bounds = elements.detailDialog.getBoundingClientRect();
+  const clickedBackdrop = event.clientX < bounds.left ||
+    event.clientX > bounds.right ||
+    event.clientY < bounds.top ||
+    event.clientY > bounds.bottom;
+
+  if (clickedBackdrop) {
+    elements.detailDialog.close();
+  }
+});
+
+elements.detailContent.addEventListener("click", (event) => {
+  if (event.target.closest("a[href='#review-queue']")) {
+    elements.detailDialog.close();
+  }
 });
 
 fetch("/api/analytics")
