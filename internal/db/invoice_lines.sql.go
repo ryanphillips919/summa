@@ -16,6 +16,12 @@ FROM invoices
 WHERE invoices.id = ?4
   AND invoices.organization_id = ?5
   AND invoices.posted_transaction_id IS NULL
+  AND CASE
+    WHEN ?2 <= 0 OR ?3 < 0 THEN 0
+    WHEN ?3 > 0 AND ?2 > 9223372036854775807 / ?3 THEN 0
+    ELSE (SELECT COALESCE(SUM(quantity * unit_price_cents), 0) FROM invoice_lines WHERE invoice_id = invoices.id)
+      <= 9223372036854775807 - ?2 * ?3
+  END
 RETURNING id, invoice_id, description, quantity, unit_price_cents
 `
 

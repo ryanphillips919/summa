@@ -53,15 +53,104 @@ templ InvoicesContent(invoices []db.ListInvoicesWithCustomersRow, customers []db
 						<strong>{ invoice.Number }</strong>
 						<span>{ invoice.CustomerName }</span>
 						<span>Issued { invoice.IssueDate } · Due { invoice.DueDate }</span>
+						<span>Total { invoiceMoney(invoice.TotalCents) }</span>
 					</div>
+					<div>
 					if invoice.PostedTransactionID.Valid {
 						<span>Posted</span>
 					} else {
 						<span>Draft</span>
 					}
+					<a href={ templ.URL(fmt.Sprintf("/invoices/%d", invoice.ID)) }>View invoice</a>
+					</div>
 					</li>
 				}
 			</ul>
 		}
 	</section>
+}
+
+templ InvoiceDetailsPage(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceLine, accounts []db.Account) {
+	@SummaShell(SummaPageMeta{
+		Title: invoice.Number + " · Summa",
+		Description: "Invoice details",
+		ActiveNav: "invoices",
+		Stylesheet: "/assets/customers.css",
+	}, InvoiceDetailsContent(invoice, lines, accounts))
+}
+
+templ InvoiceDetailsContent(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceLine, accounts []db.Account) {
+	<header class="page-header">
+		<p>Invoice</p>
+		<h1>{ invoice.Number }</h1>
+		<p>{ invoice.CustomerName } · Issued { invoice.IssueDate } · Due { invoice.DueDate }</p>
+		if invoice.PostedTransactionID.Valid {
+			<p>Posted</p>
+		} else {
+			<p>Draft</p>
+		}
+	</header>
+	<section class="customer-panel">
+		<h2>Line items</h2>
+		if len(lines) == 0 {
+			<p>No line items yet.</p>
+		} else {
+			<ul>
+				for _, line := range lines {
+					<li>
+						<div><strong>{ line.Description }</strong><span>{ fmt.Sprint(line.Quantity) } × { invoiceMoney(line.UnitPriceCents) }</span></div>
+						<strong>{ invoiceMoney(line.Quantity * line.UnitPriceCents) }</strong>
+					</li>
+				}
+			</ul>
+		}
+		<p><strong>Total: { invoiceMoney(invoice.TotalCents) }</strong></p>
+	</section>
+	if !invoice.PostedTransactionID.Valid {
+		<section class="customer-panel">
+			<h2>Add line item</h2>
+			<form method="post" action={ templ.URL(fmt.Sprintf("/invoices/%d/lines", invoice.ID)) }>
+				<label>Description <input name="description" required/></label>
+				<label>Quantity <input type="number" name="quantity" min="1" step="1" required/></label>
+				<label>Unit price <input type="number" name="unit_price" min="0" step="0.01" placeholder="0.00" required/></label>
+				<div class="customer-actions"><button type="submit">Add line item</button></div>
+			</form>
+		</section>
+		<section class="customer-panel">
+			<h2>Post invoice</h2>
+			if invoice.TotalCents <= 0 {
+				<p>Add line items with a positive total before posting.</p>
+			} else {
+				<p>Posting records the invoice in your ledger.</p>
+				<form method="post" action={ templ.URL(fmt.Sprintf("/invoices/%d/post", invoice.ID)) }>
+					<label>Receivable account
+						<select name="receivable_account_id" required>
+							<option value="">Choose an asset account</option>
+							for _, account := range accounts {
+								if account.Type == "asset" {
+									<option value={ fmt.Sprint(account.ID) }>{ account.Name }</option>
+								}
+							}
+						</select>
+					</label>
+					<label>Revenue account
+						<select name="revenue_account_id" required>
+							<option value="">Choose a revenue account</option>
+							for _, account := range accounts {
+								if account.Type == "revenue" {
+									<option value={ fmt.Sprint(account.ID) }>{ account.Name }</option>
+								}
+							}
+						</select>
+					</label>
+					<div class="customer-actions"><button type="submit">Post invoice</button></div>
+				</form>
+			}
+		</section>
+	}
+	<section class="customer-panel"><a href="/invoices/">Back to invoices</a></section>
+}
+
+func invoiceMoney(cents int64) string {
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
 }

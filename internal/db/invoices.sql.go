@@ -71,6 +71,48 @@ func (q *Queries) GetInvoice(ctx context.Context, arg GetInvoiceParams) (Invoice
 	return i, err
 }
 
+const getInvoiceDetails = `-- name: GetInvoiceDetails :one
+SELECT i.id, i.number, i.issue_date, i.due_date, i.posted_transaction_id,
+       c.name AS customer_name,
+       CAST(COALESCE(SUM(l.quantity * l.unit_price_cents), 0) AS INTEGER) AS total_cents
+FROM invoices i
+JOIN customers c ON c.id = i.customer_id AND c.organization_id = i.organization_id
+LEFT JOIN invoice_lines l ON l.invoice_id = i.id
+WHERE i.id = ?1 AND i.organization_id = ?2
+GROUP BY i.id
+`
+
+type GetInvoiceDetailsParams struct {
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+type GetInvoiceDetailsRow struct {
+	ID                  int64
+	Number              string
+	IssueDate           string
+	DueDate             string
+	PostedTransactionID sql.NullInt64
+	CustomerName        string
+	TotalCents          int64
+}
+
+// GetInvoiceDetails returns an invoice with its customer and total.
+func (q *Queries) GetInvoiceDetails(ctx context.Context, arg GetInvoiceDetailsParams) (GetInvoiceDetailsRow, error) {
+	row := q.db.QueryRowContext(ctx, getInvoiceDetails, arg.InvoiceID, arg.OrganizationID)
+	var i GetInvoiceDetailsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Number,
+		&i.IssueDate,
+		&i.DueDate,
+		&i.PostedTransactionID,
+		&i.CustomerName,
+		&i.TotalCents,
+	)
+	return i, err
+}
+
 const listInvoices = `-- name: ListInvoices :many
 SELECT id, organization_id, customer_id, number, issue_date, due_date, posted_transaction_id FROM invoices WHERE organization_id = ? ORDER BY issue_date DESC, id DESC
 `
@@ -107,9 +149,11 @@ func (q *Queries) ListInvoices(ctx context.Context, organizationID int64) ([]Inv
 }
 
 const listInvoicesWithCustomers = `-- name: ListInvoicesWithCustomers :many
-SELECT i.id, i.number, i.issue_date, i.due_date, i.posted_transaction_id, c.name AS customer_name
+SELECT i.id, i.number, i.issue_date, i.due_date, i.posted_transaction_id, c.name AS customer_name,
+       CAST(COALESCE(SUM(l.quantity * l.unit_price_cents), 0) AS INTEGER) AS total_cents
 FROM invoices i JOIN customers c ON c.id = i.customer_id AND c.organization_id = i.organization_id
-WHERE i.organization_id = ? ORDER BY i.issue_date DESC, i.id DESC
+LEFT JOIN invoice_lines l ON l.invoice_id = i.id
+WHERE i.organization_id = ? GROUP BY i.id ORDER BY i.issue_date DESC, i.id DESC
 `
 
 type ListInvoicesWithCustomersRow struct {
@@ -119,6 +163,7 @@ type ListInvoicesWithCustomersRow struct {
 	DueDate             string
 	PostedTransactionID sql.NullInt64
 	CustomerName        string
+	TotalCents          int64
 }
 
 func (q *Queries) ListInvoicesWithCustomers(ctx context.Context, organizationID int64) ([]ListInvoicesWithCustomersRow, error) {
@@ -137,6 +182,7 @@ func (q *Queries) ListInvoicesWithCustomers(ctx context.Context, organizationID 
 			&i.DueDate,
 			&i.PostedTransactionID,
 			&i.CustomerName,
+			&i.TotalCents,
 		); err != nil {
 			return nil, err
 		}

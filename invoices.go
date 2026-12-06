@@ -1,6 +1,9 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -8,6 +11,7 @@ import (
 	"time"
 
 	"summa/internal/db"
+	"summa/internal/invoicing"
 	"summa/views"
 
 	"github.com/go-chi/chi/v5"
@@ -17,6 +21,9 @@ func (a *App) invoiceRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", a.invoiceHandler)
 	r.Post("/", a.invoiceCreateHandler)
+	r.Get("/{id}", a.invoiceDetailsHandler)
+	r.Post("/{id}/lines", a.invoiceLineCreateHandler)
+	r.Post("/{id}/post", a.invoicePostHandler)
 	return r
 }
 
@@ -50,7 +57,7 @@ func (a *App) invoiceCreateHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Enter a customer, invoice number, and valid dates.", http.StatusBadRequest)
 		return
 	}
-	_, err = a.queries.CreateInvoice(r.Context(), db.CreateInvoiceParams{
+	invoice, err := a.queries.CreateInvoice(r.Context(), db.CreateInvoiceParams{
 		OrganizationID: a.orgID,
 		CustomerID:     customerID,
 		Number:         number,
@@ -61,5 +68,93 @@ func (a *App) invoiceCreateHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not create invoice. Check the customer and invoice number.", http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/invoices/", http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/invoices/%d", invoice.ID), http.StatusSeeOther)
+}
+
+func (a *App) invoiceDetailsHandler(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "Invalid invoice.", http.StatusBadRequest)
+		return
+	}
+	invoice, err := a.queries.GetInvoiceDetails(r.Context(), db.GetInvoiceDetailsParams{OrganizationID: a.orgID, InvoiceID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Printf("load invoice: %v", err)
+		http.Error(w, "Could not load invoice.", http.StatusInternalServerError)
+		return
+	}
+	lines, err := a.queries.ListInvoiceLines(r.Context(), db.ListInvoiceLinesParams{OrganizationID: a.orgID, InvoiceID: id})
+	if err != nil {
+		http.Error(w, "Could not load invoice lines.", http.StatusInternalServerError)
+		return
+	}
+	accounts, err := a.queries.ListAccounts(r.Context(), a.orgID)
+	if err != nil {
+		http.Error(w, "Could not load accounts.", http.StatusInternalServerError)
+		return
+	}
+	views.InvoiceDetailsPage(invoice, lines, accounts).Render(r.Context(), w)
+}
+
+func (a *App) invoiceLineCreateHandler(w http.ResponseWriter, r *http.Request) {
+	id, idErr := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err := r.ParseForm(); err != nil || idErr != nil || id <= 0 {
+		http.Error(w, "Invalid invoice line.", http.StatusBadRequest)
+		return
+	}
+	description := strings.TrimSpace(r.FormValue("description"))
+	quantity, quantityErr := strconv.ParseInt(r.FormValue("quantity"), 10, 64)
+	whole, fraction, hasDecimal := strings.Cut(strings.TrimSpace(r.FormValue("unit_price")), ".")
+	if description == "" || quantityErr != nil || quantity <= 0 || whole == "" || strings.Trim(whole, "0123456789") != "" || strings.Trim(fraction, "0123456789") != "" || len(fraction) > 2 || (hasDecimal && fraction == "") {
+		http.Error(w, "Enter a description, positive whole quantity, and valid unit price.", http.StatusBadRequest)
+		return
+	}
+	for len(fraction) < 2 {
+		fraction += "0"
+	}
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		digits = "0"
+	}
+	price, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		http.Error(w, "Unit price is too large.", http.StatusBadRequest)
+		return
+	}
+	_, err = a.queries.CreateInvoiceLine(r.Context(), db.CreateInvoiceLineParams{OrganizationID: a.orgID, InvoiceID: id, Description: description, Quantity: quantity, UnitPriceCents: price})
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Invoice not found, already posted, or total is too large.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		log.Printf("create invoice line: %v", err)
+		http.Error(w, "Could not add invoice line.", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/invoices/%d", id), http.StatusSeeOther)
+}
+
+func (a *App) invoicePostHandler(w http.ResponseWriter, r *http.Request) {
+	id, idErr := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err := r.ParseForm(); err != nil || idErr != nil || id <= 0 {
+		http.Error(w, "Invalid invoice.", http.StatusBadRequest)
+		return
+	}
+	receivableID, receivableErr := strconv.ParseInt(r.FormValue("receivable_account_id"), 10, 64)
+	revenueID, revenueErr := strconv.ParseInt(r.FormValue("revenue_account_id"), 10, 64)
+	if receivableErr != nil || revenueErr != nil || receivableID <= 0 || revenueID <= 0 {
+		http.Error(w, "Choose receivable and revenue accounts.", http.StatusBadRequest)
+		return
+	}
+	_, err := invoicing.PostInvoice(r.Context(), a.sqlDB, a.orgID, id, receivableID, revenueID)
+	if err != nil {
+		log.Printf("post invoice: %v", err)
+		http.Error(w, "Could not post invoice. Check its total, status, and selected accounts.", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/invoices/%d", id), http.StatusSeeOther)
 }

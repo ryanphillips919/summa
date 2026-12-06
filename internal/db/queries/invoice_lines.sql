@@ -6,6 +6,12 @@ FROM invoices
 WHERE invoices.id = sqlc.arg(invoice_id)
   AND invoices.organization_id = sqlc.arg(organization_id)
   AND invoices.posted_transaction_id IS NULL
+  AND CASE
+    WHEN sqlc.arg(quantity) <= 0 OR sqlc.arg(unit_price_cents) < 0 THEN 0
+    WHEN sqlc.arg(unit_price_cents) > 0 AND sqlc.arg(quantity) > 9223372036854775807 / sqlc.arg(unit_price_cents) THEN 0
+    ELSE (SELECT COALESCE(SUM(quantity * unit_price_cents), 0) FROM invoice_lines WHERE invoice_id = invoices.id)
+      <= 9223372036854775807 - sqlc.arg(quantity) * sqlc.arg(unit_price_cents)
+  END
 RETURNING *;
 
 -- ListInvoiceLines returns one organization's lines for one invoice.
