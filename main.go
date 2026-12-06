@@ -45,6 +45,7 @@ func main() {
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServer(http.Dir("assets"))))
 	r.Get("/health", healthHandler)
 	r.Mount("/", app.homepageRoutes())
+	r.Mount("/journal", app.journalRoutes())
 	r.Mount("/timeline", app.timelineRoutes())
 	r.Mount("/analytics", app.analyticsRoutes())
 	r.Mount("/api/analytics", app.analyticsAPIRoutes())
