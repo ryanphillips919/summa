@@ -13,3 +13,10 @@
 .customer-panel li span { color: #577087; display: block; overflow-wrap: anywhere; }
 .customer-details { min-width: 0; }
 .customer-notes { white-space: pre-wrap; }
+.customer-panel li.invoice-row { flex-wrap: wrap; }
+.invoice-row-details { flex: 1 1 200px; min-width: 0; }
+.invoice-row-actions { align-items: flex-end; display: flex; flex: 0 0 auto; flex-direction: column; gap: 10px; }
+.invoice-row-actions a { display: inline-block; white-space: nowrap; }
+@media (max-width: 520px) {
+  .invoice-row-actions { align-items: center; flex-direction: row; flex-wrap: wrap; }
+}

@@ -49,19 +49,19 @@ templ InvoicesContent(invoices []db.ListInvoicesWithCustomersRow, customers []db
 		} else {
 			<ul>
 				for _, invoice := range invoices {
-					<li><div>
+					<li class="invoice-row"><div class="invoice-row-details">
 						<strong>{ invoice.Number }</strong>
 						<span>{ invoice.CustomerName }</span>
 						<span>Issued { invoice.IssueDate } · Due { invoice.DueDate }</span>
 						<span>Total { invoiceMoney(invoice.TotalCents) }</span>
 					</div>
-					<div>
-					if invoice.PostedTransactionID.Valid {
-						<span>Posted</span>
-					} else {
-						<span>Draft</span>
-					}
-					<a href={ templ.URL(fmt.Sprintf("/invoices/%d", invoice.ID)) }>View invoice</a>
+					<div class="invoice-row-actions">
+						if invoice.PostedTransactionID.Valid {
+							<span>Posted</span>
+						} else {
+							<span>Draft</span>
+						}
+						<a href={ templ.URL(fmt.Sprintf("/invoices/%d", invoice.ID)) }>View invoice</a>
 					</div>
 					</li>
 				}
