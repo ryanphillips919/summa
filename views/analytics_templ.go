@@ -66,7 +66,7 @@ func AnalyticsContent() templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</section><section class=\"analytics-panel\"><div class=\"analytics-panel-heading\"><div><h2>Where cash moved</h2><p class=\"note\" id=\"cash-summary\"></p></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</section><section class=\"analytics-panel\"><div class=\"analytics-panel-heading\"><div><h2>Where cash moved</h2><p class=\"note\" id=\"cash-summary\"></p></div></div><div class=\"analytics-sankey-layout\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -74,7 +74,7 @@ func AnalyticsContent() templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</section><section class=\"analytics-panel\" id=\"review-queue\"><div class=\"analytics-panel-heading\"><div><h2>Needs attention</h2><p class=\"note\">These are items worth reviewing. Summa never changes your records automatically.</p></div></div><div class=\"analytics-table-wrap\"><table><thead><tr><th>Date</th><th>What we noticed</th><th class=\"amount\">Amount</th><th>Description</th><th>Why it matters</th></tr></thead><tbody id=\"anomalies\"></tbody></table></div></section>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<aside class=\"analytics-category-panel\" aria-labelledby=\"sankey-categories-title\"><div><h3 id=\"sankey-categories-title\">Cash movement breakdown</h3><p>Choose an item to highlight its path. Choose it again to clear.</p></div><div id=\"sankey-categories\"></div></aside></div></section><section class=\"analytics-panel\" id=\"review-queue\"><div class=\"analytics-panel-heading\"><div><h2>Needs attention</h2><p class=\"note\">These are items worth reviewing. Summa never changes your records automatically.</p></div></div><div class=\"analytics-table-wrap\"><table><thead><tr><th>Date</th><th>What we noticed</th><th class=\"amount\">Amount</th><th>Description</th><th>Why it matters</th></tr></thead><tbody id=\"anomalies\"></tbody></table></div></section>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

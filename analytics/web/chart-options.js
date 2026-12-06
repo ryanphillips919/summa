@@ -202,7 +202,7 @@ export function buildCashChartOption(data, activeView) {
   };
 }
 
-export function buildSankey(data, openingCashBalance = 0) {
+export function buildSankey(data, openingCashBalance = 0, highlightedCategory = null) {
   const cashIn = data
     .filter((movement) => movement.amount > 0)
     .reduce((total, movement) => total + movement.amount, 0);
@@ -226,6 +226,9 @@ export function buildSankey(data, openingCashBalance = 0) {
   const netCash = cashIn - cashOut;
   const openingCash = Number(openingCashBalance) || 0;
   const closingCash = openingCash + netCash;
+  const spendingCategories = [...spendingByCategory.entries()]
+    .map(([name, amount]) => ({ name, amount }))
+    .sort((left, right) => right.amount - left.amount);
 
   const links = [
     ...(openingCash > 0
@@ -242,7 +245,7 @@ export function buildSankey(data, openingCashBalance = 0) {
           value: cashIn,
         }]
       : []),
-    ...[...spendingByCategory.entries()].map(([category, value]) => ({
+    ...spendingCategories.map(({ name: category, amount: value }) => ({
       source: "Cash available",
       target: category,
       value,
@@ -257,12 +260,31 @@ export function buildSankey(data, openingCashBalance = 0) {
     });
   }
 
+  const sankeyItems = [
+    ...(openingCash > 0
+      ? [{ name: "Opening cash balance", amount: openingCash, group: "Cash in" }]
+      : []),
+    ...(cashIn > 0
+      ? [{ name: "Customer receipts", amount: cashIn, group: "Cash in" }]
+      : []),
+    ...spendingCategories.map(({ name, amount }) => ({
+      name,
+      amount,
+      group: "Cash out",
+    })),
+    ...(closingCash > 0
+      ? [{ name: "Closing cash balance", amount: closingCash, group: "Cash retained" }]
+      : []),
+  ];
+
   return {
     cashIn,
     cashOut,
     netCash,
     openingCash,
     closingCash,
+    spendingCategories,
+    sankeyItems,
 
     option: {
       tooltip: {
@@ -275,8 +297,22 @@ export function buildSankey(data, openingCashBalance = 0) {
           type: "sankey",
           data: [...new Set(
             links.flatMap((link) => [link.source, link.target]),
-          )].map((name) => ({ name })),
-          links,
+          )].map((name) => ({
+            name,
+            itemStyle: highlightedCategory && name === highlightedCategory
+              ? { color: "#d68b20" }
+              : undefined,
+          })),
+          links: links.map((link) => ({
+            ...link,
+            lineStyle: highlightedCategory
+              ? {
+                  opacity: link.source === highlightedCategory || link.target === highlightedCategory
+                    ? 0.82
+                    : 0.10,
+                }
+              : undefined,
+          })),
           nodeAlign: "justify",
           layoutIterations: 32,
           label: {
