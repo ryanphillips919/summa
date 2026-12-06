@@ -17,6 +17,12 @@
 .invoice-row-details { flex: 1 1 200px; min-width: 0; }
 .invoice-row-actions { align-items: flex-end; display: flex; flex: 0 0 auto; flex-direction: column; gap: 10px; }
 .invoice-row-actions a { display: inline-block; white-space: nowrap; }
+.customer-panel li.invoice-line-edit { display: block; }
+.invoice-line-summary { align-items: center; display: flex; gap: 12px; justify-content: space-between; }
+.invoice-line-edit details, .customer-panel details { width: 100%; }
+.invoice-line-edit details { margin-top: 10px; }
+.customer-panel summary { cursor: pointer; }
+.invoice-line-edit form { margin-top: 12px; }
 @media (max-width: 520px) {
   .invoice-row-actions { align-items: center; flex-direction: row; flex-wrap: wrap; }
 }

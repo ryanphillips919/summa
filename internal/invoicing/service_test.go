@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pressly/goose/v3"
@@ -175,6 +176,48 @@ func TestPostInvoice(t *testing.T) {
 	}
 }
 
+func TestPostedInvoiceIsProtectedFromDirectSQL(t *testing.T) {
+	f := newInvoiceFixture(t)
+	f.addLine(t)
+	if _, err := f.post(t); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.queries.CreateInvoice(t.Context(), db.CreateInvoiceParams{
+		OrganizationID: f.org.ID, CustomerID: f.invoice.CustomerID,
+		Number: "DRAFT", IssueDate: "2026-11-06", DueDate: "2026-12-06",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := f.queries.CreateInvoiceLine(t.Context(), db.CreateInvoiceLineParams{
+		OrganizationID: f.org.ID, InvoiceID: draft.ID, Description: "Draft line", Quantity: 1, UnitPriceCents: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"edit invoice", "UPDATE invoices SET number = 'changed' WHERE id = ?", []any{f.invoice.ID}},
+		{"unpost invoice", "UPDATE invoices SET posted_transaction_id = NULL WHERE id = ?", []any{f.invoice.ID}},
+		{"delete invoice", "DELETE FROM invoices WHERE id = ?", []any{f.invoice.ID}},
+		{"insert line", "INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price_cents) VALUES (?, 'late', 1, 1)", []any{f.invoice.ID}},
+		{"edit line", "UPDATE invoice_lines SET quantity = 3 WHERE invoice_id = ?", []any{f.invoice.ID}},
+		{"move posted line", "UPDATE invoice_lines SET invoice_id = ? WHERE invoice_id = ?", []any{draft.ID, f.invoice.ID}},
+		{"move draft line to posted invoice", "UPDATE invoice_lines SET invoice_id = ? WHERE id = ?", []any{f.invoice.ID, line.ID}},
+		{"delete line", "DELETE FROM invoice_lines WHERE invoice_id = ?", []any{f.invoice.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := f.conn.ExecContext(t.Context(), tc.query, tc.args...); err == nil || !strings.Contains(err.Error(), "posted invoice") {
+				t.Fatalf("expected posted invoice protection, got %v", err)
+			}
+		})
+	}
+}
+
 // TestPostInvoiceRejectsOtherOrganization checks that invoices and accounts
 // cannot be used across organizations, and that rejected posts create no transactions.
 func TestPostInvoiceRejectsOtherOrganization(t *testing.T) {
@@ -223,6 +266,22 @@ func TestPostInvoiceRequiresPositiveTotalAndCorrectAccountTypes(t *testing.T) {
 	transactions, err := f.queries.ListTransactions(t.Context(), f.org.ID)
 	if err != nil || len(transactions) != 0 {
 		t.Errorf("transactions after rejected posts = %+v, error = %v; want none", transactions, err)
+	}
+}
+
+func TestDeleteDraftRollsBackLinesWhenInvoiceDeleteFails(t *testing.T) {
+	f := newInvoiceFixture(t)
+	f.addLine(t)
+	_, err := f.conn.ExecContext(t.Context(), `CREATE TRIGGER reject_invoice_delete BEFORE DELETE ON invoices BEGIN SELECT RAISE(ABORT, 'delete failed'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteDraft(t.Context(), f.conn, f.org.ID, f.invoice.ID); err == nil {
+		t.Fatal("deleted invoice despite failure")
+	}
+	lines, err := f.queries.ListInvoiceLines(t.Context(), db.ListInvoiceLinesParams{OrganizationID: f.org.ID, InvoiceID: f.invoice.ID})
+	if err != nil || len(lines) != 1 {
+		t.Fatalf("lines after rollback = %+v, %v; want one", lines, err)
 	}
 }
 

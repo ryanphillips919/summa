@@ -21,7 +21,7 @@ WHERE id = sqlc.arg(invoice_id)
 -- GetInvoiceDetails returns an invoice with its customer and total.
 -- name: GetInvoiceDetails :one
 SELECT i.id, i.number, i.issue_date, i.due_date, i.posted_transaction_id,
-       c.name AS customer_name,
+       i.customer_id, c.name AS customer_name,
        CAST(COALESCE(SUM(l.quantity * l.unit_price_cents), 0) AS INTEGER) AS total_cents
 FROM invoices i
 JOIN customers c ON c.id = i.customer_id AND c.organization_id = i.organization_id
@@ -37,3 +37,16 @@ WHERE id = sqlc.arg(invoice_id)
   AND organization_id = sqlc.arg(organization_id)
   AND posted_transaction_id IS NULL
 RETURNING *;
+
+-- name: UpdateDraftInvoice :one
+UPDATE invoices SET customer_id = sqlc.arg(customer_id), number = sqlc.arg(number),
+  issue_date = sqlc.arg(issue_date), due_date = sqlc.arg(due_date)
+WHERE id = sqlc.arg(invoice_id) AND organization_id = sqlc.arg(organization_id)
+  AND posted_transaction_id IS NULL
+RETURNING *;
+
+-- name: DeleteDraftInvoice :one
+DELETE FROM invoices
+WHERE id = sqlc.arg(invoice_id) AND organization_id = sqlc.arg(organization_id)
+  AND posted_transaction_id IS NULL
+RETURNING id;

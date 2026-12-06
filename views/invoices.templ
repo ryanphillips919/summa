@@ -70,16 +70,16 @@ templ InvoicesContent(invoices []db.ListInvoicesWithCustomersRow, customers []db
 	</section>
 }
 
-templ InvoiceDetailsPage(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceLine, accounts []db.Account) {
+templ InvoiceDetailsPage(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceLine, accounts []db.Account, customers []db.Customer) {
 	@SummaShell(SummaPageMeta{
 		Title: invoice.Number + " · Summa",
 		Description: "Invoice details",
 		ActiveNav: "invoices",
 		Stylesheet: "/assets/customers.css",
-	}, InvoiceDetailsContent(invoice, lines, accounts))
+	}, InvoiceDetailsContent(invoice, lines, accounts, customers))
 }
 
-templ InvoiceDetailsContent(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceLine, accounts []db.Account) {
+templ InvoiceDetailsContent(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceLine, accounts []db.Account, customers []db.Customer) {
 	<header class="page-header">
 		<p>Invoice</p>
 		<h1>{ invoice.Number }</h1>
@@ -90,6 +90,24 @@ templ InvoiceDetailsContent(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceL
 			<p>Draft</p>
 		}
 	</header>
+	if !invoice.PostedTransactionID.Valid {
+		<section class="customer-panel">
+			<h2>Edit invoice</h2>
+			<form method="post" action={ templ.URL(fmt.Sprintf("/invoices/%d/edit", invoice.ID)) }>
+				<label>Customer
+					<select name="customer_id" required>
+						for _, customer := range customers {
+							<option value={ fmt.Sprint(customer.ID) } selected?={ customer.ID == invoice.CustomerID }>{ customer.Name }</option>
+						}
+					</select>
+				</label>
+				<label>Invoice number <input name="number" value={ invoice.Number } required/></label>
+				<label>Issue date <input type="date" name="issue_date" value={ invoice.IssueDate } required/></label>
+				<label>Due date <input type="date" name="due_date" value={ invoice.DueDate } required/></label>
+				<div class="customer-actions"><button type="submit">Save invoice</button></div>
+			</form>
+		</section>
+	}
 	<section class="customer-panel">
 		<h2>Line items</h2>
 		if len(lines) == 0 {
@@ -97,9 +115,25 @@ templ InvoiceDetailsContent(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceL
 		} else {
 			<ul>
 				for _, line := range lines {
-					<li>
-						<div><strong>{ line.Description }</strong><span>{ fmt.Sprint(line.Quantity) } × { invoiceMoney(line.UnitPriceCents) }</span></div>
-						<strong>{ invoiceMoney(line.Quantity * line.UnitPriceCents) }</strong>
+					<li class="invoice-line-edit">
+						<div class="invoice-line-summary">
+							<div><strong>{ line.Description }</strong><span>{ fmt.Sprint(line.Quantity) } × { invoiceMoney(line.UnitPriceCents) }</span></div>
+							<strong>{ invoiceMoney(line.Quantity * line.UnitPriceCents) }</strong>
+						</div>
+						if !invoice.PostedTransactionID.Valid {
+							<details>
+								<summary>Edit or remove line</summary>
+								<form method="post" action={ templ.URL(fmt.Sprintf("/invoices/%d/lines/%d/edit", invoice.ID, line.ID)) }>
+									<label>Description <input name="description" value={ line.Description } required/></label>
+									<label>Quantity <input type="number" name="quantity" min="1" step="1" value={ fmt.Sprint(line.Quantity) } required/></label>
+									<label>Unit price <input type="number" name="unit_price" min="0" step="0.01" value={ fmt.Sprintf("%d.%02d", line.UnitPriceCents / 100, line.UnitPriceCents % 100) } required/></label>
+									<div class="customer-actions"><button type="submit">Save line</button></div>
+								</form>
+								<form method="post" action={ templ.URL(fmt.Sprintf("/invoices/%d/lines/%d/delete", invoice.ID, line.ID)) }>
+									<div class="customer-actions"><button type="submit">Remove line</button></div>
+								</form>
+							</details>
+						}
 					</li>
 				}
 			</ul>
@@ -146,6 +180,16 @@ templ InvoiceDetailsContent(invoice db.GetInvoiceDetailsRow, lines []db.InvoiceL
 					<div class="customer-actions"><button type="submit">Post invoice</button></div>
 				</form>
 			}
+		</section>
+		<section class="customer-panel">
+			<h2>Delete draft</h2>
+			<details>
+				<summary>Delete this draft invoice</summary>
+				<p>Delete this invoice and all of its lines? This cannot be undone.</p>
+				<form method="post" action={ templ.URL(fmt.Sprintf("/invoices/%d/delete", invoice.ID)) }>
+					<div class="customer-actions"><button type="submit">Confirm delete draft</button></div>
+				</form>
+			</details>
 		</section>
 	}
 	<section class="customer-panel"><a href="/invoices/">Back to invoices</a></section>
