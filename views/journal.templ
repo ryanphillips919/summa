@@ -114,12 +114,12 @@ templ JournalContent(
 						<tbody>
 							for index, row := range rows {
 								if index == 0 || rows[index - 1].TransactionID != row.TransactionID {
-									<tr class="journal-transaction" id={ fmt.Sprintf("transaction-%d", row.TransactionID) }>
+									<tr class="journal-transaction" id={ fmt.Sprintf("transaction-%d", row.TransactionID) } data-journal-transaction={ fmt.Sprint(row.TransactionID) }>
 										<td>
 											<time datetime={ row.TransactionDate }>{ row.TransactionDate }</time>
 											<span>JE-{ fmt.Sprint(row.TransactionID) }</span>
 										</td>
-										<td colspan="3"><strong>{ row.TransactionDescription }</strong></td>
+										<td colspan="3"><strong>{ row.TransactionDescription }</strong><span class="journal-review-tags" data-journal-review-tags></span></td>
 									</tr>
 								}
 

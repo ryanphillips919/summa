@@ -27,6 +27,22 @@ const elements = {
   summary: document.getElementById("summary"),
 };
 
+let reviewedSignalKeys = new Set();
+
+function reviewAnchor(signalKey) {
+  return `review-${encodeURIComponent(signalKey)}`;
+}
+
+function journalLinks(item) {
+  const transactionIDs = item.related_ids || [item.id];
+
+  return transactionIDs.map((transactionID) => `
+    <a class="review-journal-link" href="/journal#transaction-${encodeURIComponent(transactionID)}">
+      JE-${escapeHTML(String(transactionID))}
+    </a>
+  `).join("");
+}
+
 let activeView = "balance";
 let analyticsData;
 let pinnedSankeyCategory = null;
@@ -250,7 +266,7 @@ function summaryDetail(cardID) {
         <div class="outlier"><span>Unusual amounts</span><strong>${amountOutliers}</strong><small>Higher than usual for their category</small></div>
         <div class="duplicate"><span>Possible duplicates</span><strong>${possibleDuplicates}</strong><small>Matching date, amount, and category</small></div>
       </section>
-      ${total ? '<a class="analytics-detail-link" href="#review-queue">Open review queue <span aria-hidden="true">↓</span></a>' : ""}
+      ${total ? '<a class="analytics-detail-link" href="#review-queue">Go to review queue <span aria-hidden="true">↓</span></a>' : ""}
     `,
   };
 }
@@ -264,23 +280,55 @@ function showSummaryDetail(cardID) {
 }
 
 function renderFindings(anomalies) {
-  elements.findings.innerHTML = anomalies.map((item) => `
+  elements.findings.innerHTML = anomalies.map((item) => {
+    const reviewed = reviewedSignalKeys.has(item.signal_key);
+    const label = item.type === "amount_outlier"
+      ? "Unusual amount"
+      : "Possible duplicate";
+
+    return `
+      <tr id="${reviewAnchor(item.signal_key)}" class="${reviewed ? "reviewed" : ""}">
+        <td>${escapeHTML(item.date)}</td>
+        <td>
+          <span class="tag ${item.type}">${label}</span>
+        </td>
+        <td>${money.format(item.amount)}</td>
+        <td>
+          <strong>${escapeHTML(item.description)}</strong>
+          <span class="review-journal-links">
+            ${item.type === "potential_duplicate" ? "Related entries: " : "Journal entry: "}
+            ${journalLinks(item)}
+          </span>
+        </td>
+        <td>${escapeHTML(item.reason)}</td>
+        <td>
+          <button
+            class="review-action ${reviewed ? "reviewed" : ""}"
+            type="button"
+            data-review-key="${escapeHTML(item.signal_key)}"
+            data-reviewed="${reviewed}"
+          >
+            ${reviewed ? "Undo review" : "Mark reviewed"}
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join("") || `
     <tr>
-      <td>${escapeHTML(item.date)}</td>
-      <td>
-        <span class="tag ${item.type}">
-          ${item.type === "amount_outlier" ? "Unusual amount" : "Possible duplicate"}
-        </span>
-      </td>
-      <td>${money.format(item.amount)}</td>
-      <td>${escapeHTML(item.description)}</td>
-      <td>${escapeHTML(item.reason)}</td>
-    </tr>
-  `).join("") || `
-    <tr>
-      <td colspan="5">No findings.</td>
+      <td colspan="6">No findings.</td>
     </tr>
   `;
+
+  const requestedReview = location.hash.slice(1);
+
+  if (requestedReview.startsWith("review-")) {
+    requestAnimationFrame(() => {
+      document.getElementById(requestedReview)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+  }
 }
 
 function renderSankeyCategories(items) {
@@ -404,15 +452,57 @@ elements.detailContent.addEventListener("click", (event) => {
   }
 });
 
-fetch("/api/analytics")
-  .then((response) => {
+elements.findings.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-review-key]");
+  if (!button) return;
+
+  const signalKey = button.dataset.reviewKey;
+  const reviewed = button.dataset.reviewed === "true";
+
+  button.disabled = true;
+
+  try {
+    const response = await fetch(
+      `/api/reviews/${encodeURIComponent(signalKey)}`,
+      { method: reviewed ? "DELETE" : "PUT" },
+    );
+
+    if (!response.ok) {
+      throw new Error("Could not update review status");
+    }
+
+    if (reviewed) {
+      reviewedSignalKeys.delete(signalKey);
+    } else {
+      reviewedSignalKeys.add(signalKey);
+    }
+
+    renderFindings(analyticsData.anomalies);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+Promise.all([
+  fetch("/api/analytics").then((response) => {
     if (!response.ok) {
       throw new Error(`Could not load Summa analytics (${response.status})`);
     }
-
     return response.json();
+  }),
+  fetch("/api/reviews").then((response) => {
+    if (!response.ok) {
+      throw new Error(`Could not load review status (${response.status})`);
+    }
+    return response.json();
+  }),
+])
+  .then(([analytics, reviews]) => {
+    reviewedSignalKeys = new Set(reviews.reviewed_signal_keys);
+    render(analytics);
   })
-  .then(render)
   .catch((error) => {
     showError(`${error.message}. Make sure the Summa server is running, then refresh.`);
   });

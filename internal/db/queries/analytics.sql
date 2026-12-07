@@ -27,3 +27,20 @@ RETURNING *;
 SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) AS latest_transaction_id
 FROM transactions
 WHERE organization_id = ?;
+
+-- name: ListReviewedSignalKeys :many
+SELECT signal_key
+FROM review_resolutions
+WHERE organization_id = ?
+ORDER BY signal_key;
+
+-- name: MarkSignalReviewed :exec
+INSERT INTO review_resolutions (organization_id, signal_key)
+VALUES (?, ?)
+ON CONFLICT (organization_id, signal_key) DO UPDATE SET
+  reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+
+-- name: ClearSignalReview :exec
+DELETE FROM review_resolutions
+WHERE organization_id = ?
+  AND signal_key = ?;

@@ -28,3 +28,67 @@ if (form) {
   });
   updateTotals();
 }
+
+function reviewAnchor(signalKey) {
+  return `review-${encodeURIComponent(signalKey)}`;
+}
+
+function journalTag(label, className, signalKey, reviewed) {
+  const link = document.createElement("a");
+  link.className = `journal-review-tag ${className}${reviewed ? " reviewed" : ""}`;
+  link.href = `/analytics#${reviewAnchor(signalKey)}`;
+  link.textContent = reviewed ? `${label} · reviewed` : label;
+  return link;
+}
+
+async function loadJournalReviewTags() {
+  const rows = [...document.querySelectorAll("[data-journal-transaction]")];
+  if (!rows.length) return;
+
+  try {
+    const [analyticsResponse, reviewResponse] = await Promise.all([
+      fetch("/api/analytics"),
+      fetch("/api/reviews"),
+    ]);
+
+    if (!analyticsResponse.ok || !reviewResponse.ok) return;
+
+    const analytics = await analyticsResponse.json();
+    const reviews = await reviewResponse.json();
+    const reviewed = new Set(reviews.reviewed_signal_keys);
+    const tagsByTransaction = new Map();
+
+    for (const finding of analytics.anomalies || []) {
+      for (const transactionID of finding.related_ids || [finding.id]) {
+        const tags = tagsByTransaction.get(String(transactionID)) || [];
+        tags.push(finding);
+        tagsByTransaction.set(String(transactionID), tags);
+      }
+    }
+
+    for (const row of rows) {
+      const container = row.querySelector("[data-journal-review-tags]");
+      const findings = tagsByTransaction.get(row.dataset.journalTransaction) || [];
+      if (!container || !findings.length) continue;
+
+      for (const finding of findings) {
+        const label = finding.type === "amount_outlier"
+          ? "Unusual amount"
+          : "Possible duplicate";
+
+        container.append(
+          journalTag(
+            label,
+            finding.type,
+            finding.signal_key,
+            reviewed.has(finding.signal_key),
+          ),
+        );
+      }
+    }
+  } catch {
+    // A journal page should remain usable even if analytics is unavailable.
+  }
+}
+
+loadJournalReviewTags();
