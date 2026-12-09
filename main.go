@@ -46,6 +46,7 @@ func main() {
 	r.Get("/health", healthHandler)
 	r.Mount("/", app.homepageRoutes())
 	r.Mount("/journal", app.journalRoutes())
+	r.Mount("/invoices", app.invoiceRoutes())
 	r.Mount("/timeline", app.timelineRoutes())
 	r.Mount("/analytics", app.analyticsRoutes())
 	r.Mount("/api/analytics", app.analyticsAPIRoutes())
