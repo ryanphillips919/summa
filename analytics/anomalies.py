@@ -25,12 +25,17 @@ def find_anomalies(movements: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if len(matches) < 2:
             continue
         first = matches[0]
-        related_ids = [str(item["id"]) for item in matches]
+        related_ids = sorted(str(item["id"]) for item in matches)
         duplicate_ids.update(related_ids)
         findings.append({
-            "id": first["id"], "related_ids": related_ids, "date": first["date"][:10],
-            "amount": round(first["amount"], 2), "description": first["description"],
-            "category": first.get("category", ""), "modified_z_score": None,
+            "id": first["id"],
+            "related_ids": related_ids,
+            "signal_key": "potential_duplicate:" + ",".join(related_ids),
+            "date": first["date"][:10],
+            "amount": round(first["amount"], 2),
+            "description": first["description"],
+            "category": first.get("category", ""),
+            "modified_z_score": None,
             "reason": f"{len(matches)} matching outflows share the same date, amount, and category.",
             "type": "potential_duplicate",
         })
@@ -53,9 +58,13 @@ def find_anomalies(movements: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if str(movement["id"]) in duplicate_ids or amount <= center or not unusual:
                 continue
             findings.append({
-                "id": movement["id"], "related_ids": [str(movement["id"])],
-                "date": movement["date"][:10], "amount": round(movement["amount"], 2),
-                "description": movement["description"], "category": movement.get("category", ""),
+                "id": movement["id"],
+                "signal_key": f"amount_outlier:{movement['id']}",
+                "related_ids": [str(movement["id"])],
+                "date": movement["date"][:10],
+                "amount": round(movement["amount"], 2),
+                "description": movement["description"],
+                "category": movement.get("category", ""),
                 "modified_z_score": round(score, 2) if score is not None else None,
                 "reason": f"{amount:,.2f} is unusually high for {movement.get('category') or 'this category'} (typical outflow: {center:,.2f}).",
                 "type": "amount_outlier",

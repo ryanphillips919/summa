@@ -63,6 +63,12 @@ type Organization struct {
 	Name string
 }
 
+type ReviewResolution struct {
+	OrganizationID int64
+	SignalKey      string
+	ReviewedAt     string
+}
+
 type Transaction struct {
 	ID             int64
 	OrganizationID int64

@@ -30,45 +30,12 @@ templ SummaShell(meta SummaPageMeta, content templ.Component) {
 				<header class="mobile-header"><a class="mobile-wordmark" href="/" aria-label="Summa dashboard"><img src="/assets/images/summa-light.png" alt="Summa"/></a><button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="Open navigation menu" aria-controls="mobile-menu" aria-expanded="false"><i data-lucide="menu"></i></button></header>
 				<aside class="sidebar">
 					<a class="wordmark" href="/" aria-label="Summa dashboard"><img src="/assets/images/summa-light.png" alt="Summa"/></a>
-					<nav class="primary-nav" aria-label="Primary navigation">
-						<p class="nav-section">Workspace</p>
-						@SummaNavLink(meta.ActiveNav, "dashboard", "/", "layout-dashboard", "Dashboard")
-						@SummaNavLink(meta.ActiveNav, "", "/#activity", "history", "Activity")
-						<p class="nav-section">Money in</p>
-						@SummaNavLink(meta.ActiveNav, "", "/#receivables", "file-text", "Invoices")
-						@SummaNavLink(meta.ActiveNav, "", "/#receivables", "users-2", "Customers")
-						<p class="nav-section">Money out</p>
-						@SummaNavLink(meta.ActiveNav, "", "/#review", "receipt", "Bills")
-						@SummaNavLink(meta.ActiveNav, "", "/#review", "truck", "Vendors")
-						<p class="nav-section">Accounting</p>
-						@SummaNavLink(meta.ActiveNav, "journal", "/demo", "book-open", "General Journal")
-						@SummaNavLink(meta.ActiveNav, "timeline", "/timeline", "history", "Timeline")
-						@SummaNavLink(meta.ActiveNav, "", "/#close", "calendar-check-2", "Month-end Close")
-						@SummaNavLink(meta.ActiveNav, "", "/#accounts", "git-fork", "Chart of Accounts")
-						@SummaNavLink(meta.ActiveNav, "analytics", "/analytics", "line-chart", "Analytics")
-						@SummaNavLink(meta.ActiveNav, "", "/#reports", "files", "Reports")
-					</nav>
-					<div class="sidebar-footer">
-						@SummaNavLink(meta.ActiveNav, "", "/#settings", "settings", "Settings")
-						@SummaNavLink(meta.ActiveNav, "", "/#help", "help-circle", "Help")
-					</div>
+					@SummaNavigation(meta)
 				</aside>
 				<dialog class="mobile-menu" id="mobile-menu" aria-labelledby="mobile-menu-title">
 					<div class="mobile-menu-top"><span id="mobile-menu-title">Navigation</span><button class="mobile-menu-close" type="button" aria-label="Close navigation menu"><i data-lucide="x"></i></button></div>
 					<nav class="mobile-nav" aria-label="Mobile navigation">
-						@SummaNavLink(meta.ActiveNav, "dashboard", "/", "layout-dashboard", "Dashboard")
-						@SummaNavLink(meta.ActiveNav, "journal", "/demo", "book-open", "General Journal")
-						@SummaNavLink(meta.ActiveNav, "timeline", "/timeline", "history", "Timeline")
-						@SummaNavLink(meta.ActiveNav, "", "/#activity", "history", "Activity")
-						@SummaNavLink(meta.ActiveNav, "", "/#receivables", "file-text", "Invoices")
-						@SummaNavLink(meta.ActiveNav, "", "/#receivables", "users-2", "Customers")
-						@SummaNavLink(meta.ActiveNav, "", "/#review", "receipt", "Bills")
-						@SummaNavLink(meta.ActiveNav, "", "/#review", "truck", "Vendors")
-						@SummaNavLink(meta.ActiveNav, "journal", "/demo", "book-open", "General Journal")
-						@SummaNavLink(meta.ActiveNav, "", "/#close", "calendar-check-2", "Month-end Close")
-						@SummaNavLink(meta.ActiveNav, "", "/#accounts", "git-fork", "Chart of Accounts")
-						@SummaNavLink(meta.ActiveNav, "analytics", "/analytics", "line-chart", "Analytics")
-						@SummaNavLink(meta.ActiveNav, "", "/#reports", "files", "Reports")
+						@SummaNavigation(meta)
 					</nav>
 				</dialog>
 				<main class="summa-main">
@@ -79,6 +46,26 @@ templ SummaShell(meta SummaPageMeta, content templ.Component) {
 			<script src="/assets/mobile-menu.js"></script>
 		</body>
 	</html>
+}
+
+templ SummaNavigation(meta SummaPageMeta) {
+	<p class="nav-section">Workspace</p>
+	@SummaNavLink(meta.ActiveNav, "dashboard", "/", "layout-dashboard", "Dashboard")
+
+	<p class="nav-section">Money in</p>
+	@SummaNavLink(meta.ActiveNav, "", "/#receivables", "file-text", "Invoices")
+	@SummaNavLink(meta.ActiveNav, "", "/#receivables", "users-2", "Customers")
+
+	<p class="nav-section">Money out</p>
+	@SummaNavLink(meta.ActiveNav, "", "/#review", "receipt", "Bills")
+	@SummaNavLink(meta.ActiveNav, "", "/#review", "truck", "Vendors")
+
+	<p class="nav-section">Accounting</p>
+	@SummaNavLink(meta.ActiveNav, "journal", "/journal", "book-open", "General Journal")
+	@SummaNavLink(meta.ActiveNav, "timeline", "/timeline", "history", "Timeline")
+
+	<p class="nav-section">Insights</p>
+	@SummaNavLink(meta.ActiveNav, "analytics", "/analytics", "line-chart", "Analytics")
 }
 
 templ SummaNavLink(active, current, href, icon, label string) {
