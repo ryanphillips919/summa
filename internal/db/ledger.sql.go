@@ -225,6 +225,76 @@ func (q *Queries) ListEntries(ctx context.Context, transactionID int64) ([]Entry
 	return items, nil
 }
 
+const listJournalEntries = `-- name: ListJournalEntries :many
+SELECT
+    t.id AS transaction_id,
+    t.date AS transaction_date,
+    t.description AS transaction_description,
+    e.id AS entry_id,
+    a.name AS account_name,
+    e.direction,
+    e.amount,
+    CAST(
+        SUM(
+            CASE
+                WHEN e.direction = 'debit' THEN e.amount
+                ELSE 0
+            END
+        ) OVER (PARTITION BY t.id) AS INTEGER
+    ) AS debit_total
+FROM transactions AS t
+JOIN entries AS e ON e.transaction_id = t.id
+JOIN accounts AS a ON a.id = e.account_id
+WHERE t.organization_id = ?
+ORDER BY t.date DESC, t.id DESC, e.id
+`
+
+type ListJournalEntriesRow struct {
+	TransactionID          int64
+	TransactionDate        string
+	TransactionDescription string
+	EntryID                int64
+	AccountName            string
+	Direction              string
+	Amount                 int64
+	DebitTotal             int64
+}
+
+// ListJournalEntries returns all journal lines with the transaction and
+// account data the general-journal page needs. The window total lets the
+// template show a balanced debit/credit total without Go-side grouping.
+func (q *Queries) ListJournalEntries(ctx context.Context, organizationID int64) ([]ListJournalEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listJournalEntries, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListJournalEntriesRow
+	for rows.Next() {
+		var i ListJournalEntriesRow
+		if err := rows.Scan(
+			&i.TransactionID,
+			&i.TransactionDate,
+			&i.TransactionDescription,
+			&i.EntryID,
+			&i.AccountName,
+			&i.Direction,
+			&i.Amount,
+			&i.DebitTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTransactions = `-- name: ListTransactions :many
 SELECT id, organization_id, date, description FROM transactions WHERE organization_id = ? ORDER BY date DESC, id DESC
 `

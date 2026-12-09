@@ -10,7 +10,7 @@ import sys
 
 from anomalies import find_anomalies
 from cash_flow import forecast
-from database import load_cash_snapshot, save_analytics_run
+from database import load_cash_snapshot
 
 
 def main() -> None:
@@ -49,17 +49,6 @@ def main() -> None:
             result["source_transaction_id"] = snapshot["source_transaction_id"]
             result["forecast_days"] = args.forecast_days
             result["observation_days"] = args.observation_days
-            
-            result_json = json.dumps(result, separators=(",", ":"))
-            save_analytics_run(
-                args.database,
-                args.organization_id,
-                snapshot["source_transaction_id"],
-                args.forecast_days,
-                args.observation_days,
-                result["summary"]["forecast_model"],
-                result_json,
-            )
 
         json.dump(result, sys.stdout, separators=(",", ":"))
     except (OSError, sqlite3.Error, ValueError) as exc:

@@ -70,7 +70,7 @@ func DemoContent(d DemoDocument, clients int64) templ.Component {
 			templ_7745c5c3_Var2 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div data-init=\"@get('/demo/watch', {filterSignals: {include: /^$/}})\" data-on:keydown__window=\"\n\t\t\tif (document.referrer.includes('/presentation') && evt.target.tagName !== 'INPUT') {\n\t\t\t\tif (evt.key === 'ArrowRight' || evt.key === 'Enter') { location.href = '/presentation#s6'; }\n\t\t\t\telse if (evt.key === 'ArrowLeft' || evt.key === 'Escape') { location.href = '/presentation#s5'; }\n\t\t\t}\n\t\t\"><header class=\"page-header\"><div><p class=\"eyebrow\">Accounting</p><h1>General Journal</h1><p class=\"subtitle\">Double-click a cell to edit. Changes sync to everyone watching.</p></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div data-init=\"@get('/demo/watch', {filterSignals: {include: /^$/}})\" data-on:keydown__window=\"\r\n\t\t\tif (document.referrer.includes('/presentation') && evt.target.tagName !== 'INPUT') {\r\n\t\t\t\tif (evt.key === 'ArrowRight' || evt.key === 'Enter') { location.href = '/presentation#s6'; }\r\n\t\t\t\telse if (evt.key === 'ArrowLeft' || evt.key === 'Escape') { location.href = '/presentation#s5'; }\r\n\t\t\t}\r\n\t\t\"><header class=\"page-header\"><div><p class=\"eyebrow\">Accounting</p><h1>General Journal</h1><p class=\"subtitle\">Double-click a cell to edit. Changes sync to everyone watching.</p></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

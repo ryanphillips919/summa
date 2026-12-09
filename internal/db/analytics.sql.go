@@ -9,6 +9,22 @@ import (
 	"context"
 )
 
+const clearSignalReview = `-- name: ClearSignalReview :exec
+DELETE FROM review_resolutions
+WHERE organization_id = ?
+  AND signal_key = ?
+`
+
+type ClearSignalReviewParams struct {
+	OrganizationID int64
+	SignalKey      string
+}
+
+func (q *Queries) ClearSignalReview(ctx context.Context, arg ClearSignalReviewParams) error {
+	_, err := q.db.ExecContext(ctx, clearSignalReview, arg.OrganizationID, arg.SignalKey)
+	return err
+}
+
 const getAnalyticsRun = `-- name: GetAnalyticsRun :one
 
 SELECT organization_id, created_at, source_transaction_id, forecast_days, observation_days, model, result_json
@@ -43,6 +59,53 @@ func (q *Queries) LatestTransactionID(ctx context.Context, organizationID int64)
 	var latest_transaction_id int64
 	err := row.Scan(&latest_transaction_id)
 	return latest_transaction_id, err
+}
+
+const listReviewedSignalKeys = `-- name: ListReviewedSignalKeys :many
+SELECT signal_key
+FROM review_resolutions
+WHERE organization_id = ?
+ORDER BY signal_key
+`
+
+func (q *Queries) ListReviewedSignalKeys(ctx context.Context, organizationID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listReviewedSignalKeys, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var signal_key string
+		if err := rows.Scan(&signal_key); err != nil {
+			return nil, err
+		}
+		items = append(items, signal_key)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markSignalReviewed = `-- name: MarkSignalReviewed :exec
+INSERT INTO review_resolutions (organization_id, signal_key)
+VALUES (?, ?)
+ON CONFLICT (organization_id, signal_key) DO UPDATE SET
+  reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+`
+
+type MarkSignalReviewedParams struct {
+	OrganizationID int64
+	SignalKey      string
+}
+
+func (q *Queries) MarkSignalReviewed(ctx context.Context, arg MarkSignalReviewedParams) error {
+	_, err := q.db.ExecContext(ctx, markSignalReviewed, arg.OrganizationID, arg.SignalKey)
+	return err
 }
 
 const upsertAnalyticsRun = `-- name: UpsertAnalyticsRun :one
