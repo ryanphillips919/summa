@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"summa/internal/db"
@@ -26,6 +27,7 @@ type App struct {
 	kv       jetstream.KeyValue
 	sqlDB    *sql.DB
 	queries  *db.Queries
+	dbPath   string
 	sessions jetstream.KeyValue
 	oidc     *security.OIDC
 }
@@ -46,9 +48,12 @@ func main() {
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServer(http.Dir("assets"))))
 	r.Get("/health", healthHandler)
 	r.Mount("/", app.homepageRoutes())
+	r.Mount("/journal", app.journalRoutes())
+	r.Mount("/invoices", app.invoiceRoutes())
 	r.Mount("/timeline", app.timelineRoutes())
 	r.Mount("/analytics", app.analyticsRoutes())
 	r.Mount("/api/analytics", app.analyticsAPIRoutes())
+	r.Mount("/api/reviews", app.reviewRoutes())
 	r.Mount("/auth", app.authRoutes())
 
 	csrf := http.NewCrossOriginProtection()
@@ -64,6 +69,11 @@ func main() {
 }
 
 func appInit() (*App, func(), error) {
+	dbPath := os.Getenv("SUMMA_DB")
+	if dbPath == "" {
+		dbPath = "data/summa.db"
+	}
+
 	nc, ns, err := startEmbeddedNATS(true, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("starting nats: %w", err)
@@ -75,7 +85,10 @@ func appInit() (*App, func(), error) {
 		return nil, nil, fmt.Errorf("starting kv: %w", err)
 	}
 
-	sqldb, err := sql.Open("sqlite", "file:data/summa.db?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	sqldb, err := sql.Open(
+		"sqlite",
+		"file:"+dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate",
+	)
 	if err != nil {
 		shutdownEmbeddedNATS(nc, ns)
 		return nil, nil, fmt.Errorf("opening db: %w", err)
@@ -94,7 +107,8 @@ func appInit() (*App, func(), error) {
 
 	o, err := security.OIDCInit(ctx)
 	if err != nil {
-		log.Fatal(err)
+		cleanup()
+		return nil, nil, fmt.Errorf("starting oidc: %w", err)
 	}
 
 	s, err := security.SessionManagerInit(nc)
@@ -104,7 +118,15 @@ func appInit() (*App, func(), error) {
 	}
 
 	store := db.New(sqldb)
-	return &App{nc: nc, kv: kv, sqlDB: sqldb, queries: store, sessions: s, oidc: o}, cleanup, nil
+	return &App{
+		nc:       nc,
+		kv:       kv,
+		sqlDB:    sqldb,
+		queries:  store,
+		dbPath:   dbPath,
+		sessions: s,
+		oidc:     o,
+	}, cleanup, nil
 }
 
 //go:embed internal/db/migrations/*.sql

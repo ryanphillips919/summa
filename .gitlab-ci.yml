@@ -83,9 +83,15 @@ linux_go_build_and_test:
 ##        EC2_HOST         address of the instance
 ##        EC2_USER         SSH user on the instance, able to run docker
 ##        SSH_PRIVATE_KEY  type "File"; a private key authorised on the instance
+##        ENV_FILE         type "File"; ALREADY ADDED (owner: Graham). The app's
+##                         production settings, one KEY=value per line, no
+##                         quotes: OIDC_ISSUER, OIDC_CLIENT_ID,
+##                         OIDC_CLIENT_SECRET, OIDC_REDIRECT_URL.
 ##   4. On the instance: install Docker and allow SSH from the runner.
 ##      The runner connects to the instance; the instance never needs to reach
 ##      this GitLab server.
+##   5. Make sure the default branch is a protected branch. All four variables
+##      are protected, so the job only receives them on protected branches.
 ##
 ## Notes:
 ##   - Each build is stored under Deploy > Package registry as "summa-image",
@@ -97,6 +103,14 @@ linux_go_build_and_test:
 ##     Secure), or use "-p 80:8080" for a quick test.
 ##   - "docker image prune -af" removes images no longer in use so the
 ##     instance's disk does not fill up.
+##   - App settings: ENV_FILE is copied to the instance, given to the container
+##     with "--env-file", then deleted. Docker keeps the values for the life of
+##     the container, so they survive restarts. The settings are never written
+##     into the image or the package registry. To change one, edit the ENV_FILE
+##     variable and re-run this job.
+##   - Google sign-in needs OIDC_REDIRECT_URL to be an https:// address on a
+##     domain name (Google rejects plain http and bare IP addresses), and that
+##     exact address must be listed on the Google OAuth client.
 ## ---------------------------------------------------------------------------
 #build_and_deploy:
 #  stage: deploy
@@ -120,9 +134,14 @@ linux_go_build_and_test:
 #      curl --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file summa.tar.gz
 #      "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/summa-image/$CI_COMMIT_SHORT_SHA/summa.tar.gz"
 #    - scp $SSH_OPTS summa.tar.gz "$EC2_USER@$EC2_HOST:/tmp/summa.tar.gz"
+#    - scp $SSH_OPTS "$ENV_FILE" "$EC2_USER@$EC2_HOST:/tmp/summa.env"
 #    - >
 #      ssh $SSH_OPTS "$EC2_USER@$EC2_HOST"
-#      "gunzip -c /tmp/summa.tar.gz | docker load &&
+#      "chmod 600 /tmp/summa.env &&
+#      gunzip -c /tmp/summa.tar.gz | docker load &&
 #      (docker rm -f summa || true) &&
-#      docker run -d --name summa --restart unless-stopped -p 127.0.0.1:8080:8080 -v summa-data:/app/data $IMAGE &&
-#      rm /tmp/summa.tar.gz && docker image prune -af"
+#      docker run -d --name summa --restart unless-stopped --env-file /tmp/summa.env -p 127.0.0.1:8080:8080 -v summa-data:/app/data $IMAGE;
+#      status=\$?;
+#      rm -f /tmp/summa.tar.gz /tmp/summa.env;
+#      docker image prune -af;
+#      exit \$status"

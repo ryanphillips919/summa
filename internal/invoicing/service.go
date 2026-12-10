@@ -13,6 +13,23 @@ import (
 
 var ErrAlreadyPosted = errors.New("invoice is already posted")
 
+// DeleteDraft removes the lines and invoice together, only while it is a draft.
+func DeleteDraft(ctx context.Context, conn *sql.DB, organizationID, invoiceID int64) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := db.New(tx)
+	if err := q.DeleteDraftInvoiceLines(ctx, db.DeleteDraftInvoiceLinesParams{OrganizationID: organizationID, InvoiceID: invoiceID}); err != nil {
+		return err
+	}
+	if _, err := q.DeleteDraftInvoice(ctx, db.DeleteDraftInvoiceParams{OrganizationID: organizationID, InvoiceID: invoiceID}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // PostInvoice records an invoice as receivable and earned revenue. The caller
 // chooses the two accounts; both must belong to the invoice's organization.
 // The ledger entries and invoice link commit together.

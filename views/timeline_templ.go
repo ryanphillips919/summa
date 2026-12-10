@@ -47,7 +47,7 @@ func Timeline() templ.Component {
 		templ_7745c5c3_Err = SummaShell(SummaPageMeta{
 			Title:        "Ledger Timeline · Summa",
 			Description:  "Every change made to the ledger, newest first",
-			ActiveNav:    "journal",
+			ActiveNav:    "timeline",
 			Stylesheet:   "/assets/demo.css",
 			ModuleScript: "https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.4/bundles/datastar.js",
 		}, TimelineContent()).Render(ctx, templ_7745c5c3_Buffer)

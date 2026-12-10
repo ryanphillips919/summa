@@ -34,6 +34,32 @@ SELECT * FROM transactions WHERE organization_id = ? ORDER BY date DESC, id DESC
 -- name: ListEntries :many
 SELECT * FROM entries WHERE transaction_id = ? ORDER BY id;
 
+-- ListJournalEntries returns all journal lines with the transaction and
+-- account data the general-journal page needs. The window total lets the
+-- template show a balanced debit/credit total without Go-side grouping.
+-- name: ListJournalEntries :many
+SELECT
+    t.id AS transaction_id,
+    t.date AS transaction_date,
+    t.description AS transaction_description,
+    e.id AS entry_id,
+    a.name AS account_name,
+    e.direction,
+    e.amount,
+    CAST(
+        SUM(
+            CASE
+                WHEN e.direction = 'debit' THEN e.amount
+                ELSE 0
+            END
+        ) OVER (PARTITION BY t.id) AS INTEGER
+    ) AS debit_total
+FROM transactions AS t
+JOIN entries AS e ON e.transaction_id = t.id
+JOIN accounts AS a ON a.id = e.account_id
+WHERE t.organization_id = ?
+ORDER BY t.date DESC, t.id DESC, e.id;
+
 -- AccountTotals adds up every account's debits and credits. Balances are
 -- never stored; they're always worked out from the entries like this, and
 -- the Go code turns the two totals into a balance using the account type.
