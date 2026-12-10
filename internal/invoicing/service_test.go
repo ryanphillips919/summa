@@ -258,3 +258,19 @@ func TestPostInvoiceRollsBackWhenInvoiceLinkFails(t *testing.T) {
 		t.Errorf("invoice linked to transaction %d after rollback", invoice.PostedTransactionID.Int64)
 	}
 }
+
+func TestDeleteDraftRollsBackLinesWhenInvoiceDeleteFails(t *testing.T) {
+	f := newInvoiceFixture(t)
+	f.addLine(t)
+	_, err := f.conn.ExecContext(t.Context(), `CREATE TRIGGER reject_invoice_delete BEFORE DELETE ON invoices BEGIN SELECT RAISE(ABORT, 'delete failed'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteDraft(t.Context(), f.conn, f.org.ID, f.invoice.ID); err == nil {
+		t.Fatal("deleted invoice despite failure")
+	}
+	lines, err := f.queries.ListInvoiceLines(t.Context(), db.ListInvoiceLinesParams{OrganizationID: f.org.ID, InvoiceID: f.invoice.ID})
+	if err != nil || len(lines) != 1 {
+		t.Fatalf("lines after rollback = %+v, %v; want one", lines, err)
+	}
+}
