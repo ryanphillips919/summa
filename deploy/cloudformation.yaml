@@ -1,0 +1,161 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Summa main server and GitHub Actions deployment identity; existing tunnel and ECR remain separate.
+Parameters:
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Summa main outbound connections only
+      VpcId: !Ref VpcId
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: SummaRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/summa/cloudflare/tunnel-token
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/summa/oidc/settings
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:BatchCheckLayerAvailability]
+                Resource: !Sub arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/summa
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+  Server:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal: {Timeout: PT15M}
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t3.small
+      IamInstanceProfile: !Ref InstanceProfile
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref SecurityGroup]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: false
+      Tags:
+        - {Key: Name, Value: summa-main}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -Eeuo pipefail
+          signal() {
+            result=$?
+            trap - EXIT
+            /opt/aws/bin/cfn-signal -e "$result" --stack '${AWS::StackName}' --resource Server --region '${AWS::Region}' || true
+            exit "$result"
+          }
+          trap signal EXIT
+          dnf install -y docker aws-cfn-bootstrap
+          curl -fsSL https://pkg.cloudflare.com/cloudflared.repo -o /etc/yum.repos.d/cloudflared.repo
+          dnf install -y cloudflared
+          systemctl enable --now docker
+          install -d -m 0755 /opt/summa
+          install -d -m 0700 -o 10001 -g 10001 /opt/summa/data
+          install -d -m 0700 /opt/summa/backups /etc/cloudflared
+          umask 077
+          aws ssm get-parameter --name /summa/cloudflare/tunnel-token --with-decryption --region '${AWS::Region}' --query Parameter.Value --output text | python3 -c '
+          import base64, json, re, sys
+          found = []
+          for value in re.findall(r"[A-Za-z0-9+/]{40,}={0,2}", sys.stdin.read()):
+              try:
+                  data = json.loads(base64.b64decode(value, validate=True))
+                  if isinstance(data, dict) and all(k in data for k in ("a", "t", "s")):
+                      found.append(value)
+              except (ValueError, UnicodeError):
+                  pass
+          if len(found) != 1:
+              sys.exit("Expected exactly one valid Cloudflare tunnel token")
+          sys.stdout.write(found[0])
+          ' > /etc/cloudflared/token
+          test -s /etc/cloudflared/token
+          cat > /etc/systemd/system/summa-cloudflared.service <<'SERVICE'
+          [Unit]
+          Description=Cloudflare Tunnel for Summa main
+          After=network-online.target docker.service
+          Wants=network-online.target
+          [Service]
+          ExecStart=/usr/bin/cloudflared tunnel run --token-file /etc/cloudflared/token
+          Restart=on-failure
+          RestartSec=5
+          [Install]
+          WantedBy=multi-user.target
+          SERVICE
+          systemctl daemon-reload
+          # Deliberately not enabled: verify Access and existing connectors first.
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  GitHubRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:ryanphillips919/summa:ref:refs/heads/main
+      Policies:
+        - PolicyName: PublishAndDeploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:CompleteLayerUpload, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart, ecr:BatchGetImage, ecr:DescribeImages]
+                Resource: !Sub arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/summa
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+Outputs:
+  InstanceId: {Value: !Ref Server}
+  GitHubRoleArn: {Value: !GetAtt GitHubRole.Arn}
