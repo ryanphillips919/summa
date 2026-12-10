@@ -1,3 +1,4 @@
+// Package security helps implement session management, RBAC level of controls, OIDC etc etc.
 package security
 
 import (
@@ -26,7 +27,7 @@ const (
 	maxPasswordLen = 128
 )
 
-func generateSalt() ([]byte, error) {
+func GenerateSalt() ([]byte, error) {
 	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
@@ -34,9 +35,17 @@ func generateSalt() ([]byte, error) {
 	return salt, nil
 }
 
-// use this function for signups
+func RandomString() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// GenerateHashPassword use this function for signups
 func GenerateHashPassword(password []byte) (string, error) {
-	salt, err := generateSalt()
+	salt, err := GenerateSalt()
 	if err != nil {
 		return "", fmt.Errorf("generating salt: %w", err)
 	}
@@ -51,7 +60,7 @@ func GenerateHashPassword(password []byte) (string, error) {
 	return encoded, nil
 }
 
-// use this function for logins
+// ValidatePassword use this function for logins
 func ValidatePassword(givenPassword []byte, dbHash string) (bool, error) {
 	m, t, p, salt, storedKey, err := parseHash(dbHash)
 	if err != nil {

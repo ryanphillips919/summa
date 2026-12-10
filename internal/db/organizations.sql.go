@@ -22,20 +22,3 @@ func (q *Queries) CreateOrganization(ctx context.Context, name string) (Organiza
 	err := row.Scan(&i.ID, &i.Name)
 	return i, err
 }
-
-const createUser = `-- name: CreateUser :one
-INSERT INTO users (email, name) VALUES (?, ?) RETURNING id, email, name
-`
-
-type CreateUserParams struct {
-	Email string
-	Name  string
-}
-
-// CreateUser adds a person. Emails must be unique.
-func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
-	row := q.db.QueryRowContext(ctx, createUser, arg.Email, arg.Name)
-	var i User
-	err := row.Scan(&i.ID, &i.Email, &i.Name)
-	return i, err
-}
