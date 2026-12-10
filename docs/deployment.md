@@ -3,9 +3,12 @@
 This deployment uses the existing `summa` ECR repository and Cloudflare tunnel,
 a separate `summa-main` CloudFormation stack, and one EC2 instance in
 `us-east-2`. The security group has no inbound rules; Docker binds the app to
-`127.0.0.1:8080`. Cloudflare Access must protect the entire hostname before the
-tunnel is enabled. Summa's routes do not currently enforce application login or
-organization membership. Do not rely on Google sign-in to protect the data.
+`127.0.0.1:8080`. For the December 2026 demo, the existing Cloudflare Access application has a
+Bypass policy for Everyone: anyone with the URL can reach and change the shared
+fictional demo data. Summa's routes do not currently enforce application login
+or organization membership. Do not put real accounting data or credentials in
+the demo; Google sign-in does not protect these routes. Restore a restrictive
+Access policy before using the app for anything that requires privacy.
 
 The instance role reads `/summa/oidc/settings` from Parameter Store directly.
 The JSON must contain the four `OIDC_` values documented in the README. The
@@ -50,9 +53,10 @@ unattached volume are separate and must not be deleted or overwritten.
 
 `deploy/cloudformation.yaml` provisions the server and GitHub OIDC role. It
 installs cloudflared but intentionally leaves `summa-cloudflared` disabled.
-Before enabling it, verify the existing tunnel's hostname route, the Cloudflare
-Access application and its allow policy for the whole hostname, and that no
-other active connector would serve traffic from a different server. Coordinate
+Before enabling it, verify the existing tunnel's hostname route and Access
+policy, and that no other active connector would serve traffic from a different
+server. The current Everyone bypass is an explicit demo-day choice and makes the
+whole app public. Coordinate
 with the team: two connectors to the same tunnel can split traffic. Start the
 service only after the app is healthy on localhost and those checks pass:
 
@@ -63,8 +67,46 @@ curl -fsS http://127.0.0.1:8080/health
 ```
 
 Use Systems Manager Session Manager or Run Command to operate the instance.
-Verify an unauthenticated browser is redirected to Cloudflare Access, then
-verify an authorized user can reach Northstar and test Google sign-in. The
+Verify that the public site reaches Northstar and test Google sign-in. With the
+current Everyone bypass, no Cloudflare Access login is expected. The
 seeded Northstar database has no demo login, and Google sign-in creates or links
 an identity but does not assign that user to Northstar. Do not expose the origin
 or bypass Access to work around a login failure.
+
+## Reset Northstar without discarding the current data
+
+In GitHub, open **Actions → Reset Northstar demo → Run workflow**, select
+`main`, and run it. This briefly stops the app, moves the entire existing data
+directory contents—including SQLite, WAL files and NATS state—into a unique
+`/opt/summa/archives/reset-.../data` directory, and starts the app on the same
+empty data directory. Startup creates a new fictional Northstar database. The
+workflow checks that it has 12 customers and 24 invoices and prints the archive
+path. Previous data and sessions are retained in that archive; active sessions
+are reset. Archives use disk space and are not automatically removed. The reset
+shares a lock with deployment. If anything fails, inspect both the printed
+archive and `/opt/summa/data` before taking further action.
+
+To recover a previous archive, connect with Systems Manager, use a root shell,
+and replace `ARCHIVE_DATA_PATH` with the exact printed path. This preserves the
+current dataset in a second archive before copying the selected one back. It
+briefly interrupts the app and resets live sessions. Coordinate with anyone
+using the demo.
+
+```bash
+set -euo pipefail
+exec 9>/run/lock/summa-deploy.lock
+flock -n 9
+old=ARCHIVE_DATA_PATH
+test -f "$old/northstar-demo.db"
+current=$(mktemp -d /opt/summa/archives/before-restore-XXXXXXXX)
+docker stop -t 30 summa
+shopt -s dotglob nullglob
+files=(/opt/summa/data/*)
+if ((${#files[@]})); then mv -t "$current" -- "${files[@]}"; fi
+cp -a "$old/." /opt/summa/data/
+docker start summa
+echo "Previous live state preserved at $current"
+```
+
+If copying or startup fails, leave both archives intact and inspect them before
+retrying; the app may need to be restarted manually.
