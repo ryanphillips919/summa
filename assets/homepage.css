@@ -146,3 +146,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .content-columns { grid-template-columns: 1fr; }
   .chart-key { display: none; }
 }
+
+/* Negative monthly values use the same magnitude scale, with a distinct color. */
+.trend-bar.negative, .trend-month:hover .trend-bar.negative { background: #c45c50; }

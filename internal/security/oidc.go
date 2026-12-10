@@ -60,12 +60,15 @@ func loadSettings(ctx context.Context) (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("aws config: %w", err)
 		}
+		if cfg.Region == "" {
+			return nil, fmt.Errorf("AWS region is required to read %s; set AWS_REGION or configure region in the selected AWS profile", oidcParameter)
+		}
 		out, err := ssm.NewFromConfig(cfg).GetParameter(ctx, &ssm.GetParameterInput{
 			Name:           aws.String(oidcParameter),
 			WithDecryption: aws.Bool(true),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("read parameter: %w", err)
+			return nil, fmt.Errorf("read parameter %s (if using AWS SSO, check the profile's sso_region and login): %w", oidcParameter, err)
 		}
 		if err := json.Unmarshal([]byte(aws.ToString(out.Parameter.Value)), &s); err != nil {
 			return nil, fmt.Errorf("parameter is not JSON: %w", err)

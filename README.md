@@ -59,10 +59,37 @@ goose up
 goose down
 ```
 
-For the server itself for local testing use go run ., you can also use go run main.go if you feel more comfortable that way.
+For the server itself, configure OIDC as described below, then run:
 ```sh
 go run . # basically says run this code at the root directory, so with chi it will start up the server and print the localhost to open the server and see
 ```
+
+### OIDC configuration
+
+Startup requires OIDC settings. For local development, set these environment
+variables or put them in a `.env` file in the project root (the file is ignored
+by Git):
+
+```dotenv
+OIDC_ISSUER=https://your-identity-provider.example
+OIDC_CLIENT_ID=your-client-id
+OIDC_CLIENT_SECRET=your-client-secret
+OIDC_REDIRECT_URL=http://localhost:8080/auth/callback
+```
+
+Use the issuer and credentials from your identity provider, and register the
+exact redirect URL with it. Do not commit real credentials. When
+`OIDC_CLIENT_SECRET` is set, all four settings must be supplied locally.
+
+Otherwise, Summa reads the JSON object at `/summa/oidc/settings` from AWS
+Systems Manager Parameter Store, using the selected AWS profile or instance
+role. Set `AWS_REGION` to the region containing the parameter, or configure
+`region` in that profile. The identity needs permission to read and decrypt
+the parameter. For an AWS IAM Identity Center (SSO) profile, also configure
+its `sso_region` (which can differ from the Parameter Store region) and sign in
+with `aws sso login --profile your-profile`; select it with `AWS_PROFILE`.
+If credential refresh reports a missing region, check the profile's SSO
+configuration as well as the Parameter Store region.
 
 In the CI/CD pipeline there will be some commands that Go comes built in that are really useful for formatting, linting, testing etc.
 ```sh
@@ -84,27 +111,11 @@ go run .
 
 The Go client uses this `.venv` by default; `SUMMA_ANALYTICS_PYTHON` overrides it.
 
-Go owns authorization and selects the organization scope. For the dashboard,
+The analytics API currently selects organization ID 1. For the analytics page,
 it invokes `analytics/engine.py` with the SQLite path, organization ID, and
 forecast settings; Python loads that organization's cash movements directly
 from SQLite and returns the dashboard JSON. The Go client stops the subprocess
 after 10 seconds.
-
-`POST /api/analytics/run` remains a development endpoint for passing a JSON
-cash-movement fixture directly to the engine.
-
-`POST /api/analytics/run` accepts signed cash movements (inflows positive and
-expenses negative):
-
-```json
-{
-  "forecast_days": 60,
-  "cash_movements": [
-    {"id": "txn-1", "date": "2026-10-01", "amount": 1200, "description": "Invoice payment"},
-    {"id": "txn-2", "date": "2026-10-02", "amount": -185, "vendor": "AWS", "description": "Hosting"}
-  ]
-}
-```
 
 The engine supports 1-90 day forecasts. With at least 90 days of history it
 uses Holt-Winters with an approximately monthly 30-day seasonal cycle; a 7-day
@@ -121,18 +132,54 @@ Run the integration test with `go test ./...`. The container includes Python 3.
 Set `SUMMA_ANALYTICS_PYTHON` or `SUMMA_ANALYTICS_SCRIPT` when non-default paths
 are required.
 
-## Analytics development data
+The `data/` directory contains local runtime state, including SQLite databases and NATS files. It must not be committed.
 
-By default, Summa seeds a fresh SQLite database with the Northstar Equipment &
-Supply development dataset and Analytics reads organization-scoped cash movements
-from that database:
+### Northstar demo database
+
+From the repository root, start the app with:
+
 ```sh
-SUMMA_DB=data/northstar.db go run .
+go run .
 ```
 
-Use a new database filename to reset the seeded dataset. The Northstar ledger
-contains May–October history, recurring category spending, a grouped duplicate
-software renewal, and a large repair for analytics testing. Open
-`http://localhost:8080/analytics`.
+When `SUMMA_DB` is unset, the app uses `data/northstar-demo.db`. On the first
+run, if that path does not exist, it creates a separate Northstar database with
+six months of fictional activity. Later runs reuse it, so changes made during a
+demo persist. An existing path is never seeded or replaced; if it contains an
+empty or different database, the app will use that database as-is (with pending
+schema migrations applied).
 
-The `data/` directory contains local runtime state, including SQLite databases and NATS files. It must not be committed.
+Set `SUMMA_DB` to use a different database, for example
+`SUMMA_DB=data/summa.db go run .` to open the previous default. Explicitly
+configured databases are not automatically seeded. To create a separate fresh
+demo at a new path, use:
+
+```sh
+go run ./cmd/northstar --as-of 2026-12-09 data/another-demo.db
+SUMMA_DB=data/another-demo.db go run .
+```
+
+The setup command refuses any existing path. Omitting `--as-of` uses today's
+date; a fixed date produces the same dataset. The current month is partial.
+Database files are ignored by Git.
+
+The dataset has 12 customers, 24 invoices (including two drafts), balanced
+journal transactions and cash activity for analytics. Ledger payments are not
+allocated to individual invoices, so an invoice's payment or overdue status
+cannot be inferred. The dashboard shows ledger account balances, month-to-date
+income, cash movements, and recent journal entries. It identifies cash,
+receivables and payables using the exact account names `Cash`, `Accounts
+Receivable`, and `Accounts Payable`, respectively; unconfigured accounts show
+as unavailable. Income is revenue less expenses. Analytics requires the Python
+dependencies listed in `analytics/requirements.txt`; set
+`SUMMA_ANALYTICS_PYTHON` if they are installed in a non-default environment.
+
+Startup still requires the OIDC configuration above and access to its discovery
+endpoint. **Authentication is not yet connected to organization selection or
+route protection:** the dashboard, invoices, journal, and analytics currently
+read organization ID 1, even when no one is signed in. Google sign-in creates a
+new organization for a new Google user (or links an existing email); it does not
+join Northstar automatically. The seeded database has no demo login. Use this
+setup only in a trusted local demo environment; signing in does not scope these
+routes to the signed-in user's organization. The embedded NATS store also uses
+`data/js` independently of `SUMMA_DB`.

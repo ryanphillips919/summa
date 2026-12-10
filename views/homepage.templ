@@ -2,241 +2,213 @@ package views
 
 import (
 	"fmt"
+	"math"
 	"strconv"
-
 	"summa/internal/db"
 	"summa/internal/ledger"
+	"time"
 )
 
-// DashboardData is a presentation-specific view model. For the demo it uses
-// sample data; later its values can be assembled from ledger queries and the
-// analytics service without changing the template.
 type DashboardData struct {
-	Organization string
-	UserName     string
-	Period       string
-	Metrics      []DashboardMetric
-	CloseTasks   []CloseTask
-	Reviews      []ReviewItem
-	Aging        []AgingBucket
-	Overdue      []OverdueInvoice
-	Activity     []DashboardActivity
+	Organization, Period string
+	Metrics              []DashboardMetric
+	Months               []string
+	Flow                 []db.DashboardCashFlowRow
+	Transactions         []db.Transaction
 }
-
-// DashboardMetric is one summary card. Trend (month-end values in cents,
-// oldest first) and Accounts fill the card's detail popup.
 type DashboardMetric struct {
-	Key, Label, Value, Change, Direction, Tone string
-	Trend                                      []int64
-	Accounts                                   []db.AccountTotalsRow
+	Key, Label string
+	Value      int64
+	Available  bool
+	Trend      []int64
+	Accounts   []db.DashboardAccountTotalsRow
 }
 
-type CloseTask struct{ Label, Detail, State, Mark string }
-type ReviewItem struct{ Level, Title, Detail string }
-type AgingBucket struct{ Label, Amount, Customers, Tone string }
-type OverdueInvoice struct{ Customer, Number, Amount string }
-type DashboardActivity struct{ Date, Kind, Description, Amount, Tone string }
-
-// trendMonths labels a metric's six-month trend, oldest first.
-var trendMonths = []string{"Apr", "May", "Jun", "Jul", "Aug", "Sep"}
-
-// formatCents renders cents as whole dollars: "$125,430", or "−$41,320".
 func formatCents(cents int64) string {
 	sign := ""
+	amount := uint64(cents)
 	if cents < 0 {
-		sign, cents = "−", -cents
+		sign = "−"
+		amount = uint64(-(cents + 1)) + 1
 	}
-	digits := strconv.FormatInt((cents+50)/100, 10)
+	digits := strconv.FormatUint(amount/100, 10)
 	for i := len(digits) - 3; i > 0; i -= 3 {
 		digits = digits[:i] + "," + digits[i:]
 	}
-	return sign + "$" + digits
+	return fmt.Sprintf("%s$%s.%02d", sign, digits, amount%100)
 }
-
-// breakdownAmount is an account's balance from ledger.Balance, as shown in a
-// breakdown. Expenses are subtracted from revenue in the net income
-// breakdown, so they're shown negative.
-func breakdownAmount(account db.AccountTotalsRow) int64 {
-	balance := ledger.Balance(account.Type, account.Debits, account.Credits)
-	if account.Type == "expense" {
-		return -balance
+func dashboardAccountAmount(a db.DashboardAccountTotalsRow) int64 {
+	n := ledger.Balance(a.Type, a.Debits, a.Credits)
+	if a.Type == "expense" {
+		return -n
 	}
-	return balance
+	return n
 }
-
-func breakdownTotal(accounts []db.AccountTotalsRow) int64 {
-	var total int64
-	for _, account := range accounts {
-		total += breakdownAmount(account)
+func chartHeight(values []int64, n int64) templ.SafeCSS {
+	maxValue := float64(1)
+	for _, v := range values {
+		maxValue = math.Max(maxValue, math.Abs(float64(v)))
 	}
-	return total
+	return templ.SafeCSS(fmt.Sprintf("height:%.0f%%", math.Abs(float64(n))*100/maxValue))
 }
-
-// recentTrend keeps the months trendMonths can label, so a longer trend
-// can't index past it.
-func recentTrend(trend []int64) []int64 {
-	return trend[max(0, len(trend)-len(trendMonths)):]
-}
-
-// trendMonth labels the i-th value of a trend that ends in the latest month.
-func trendMonth(trend []int64, i int) string {
-	return trendMonths[len(trendMonths)-len(trend)+i]
-}
-
-// trendBarStyle sizes a bar relative to the largest month in the trend.
-func trendBarStyle(trend []int64, cents int64) templ.SafeCSS {
-	largest := int64(1)
-	for _, month := range trend {
-		largest = max(largest, month)
-	}
-	return templ.SafeCSS(fmt.Sprintf("height:%d%%", max(4, cents*100/largest)))
-}
-
-// trendSummary describes the bar chart for screen readers, e.g.
-// "Cash position by month: Apr $92,400, May $98,150, …".
-func trendSummary(label string, trend []int64) string {
-	summary := label + " by month:"
-	for i, cents := range recentTrend(trend) {
-		if i > 0 {
-			summary += ","
+func flowValue(rows []db.DashboardCashFlowRow, month string, inflow bool) int64 {
+	for _, row := range rows {
+		if row.Month == month {
+			if inflow {
+				return row.Inflow
+			}
+			return row.Outflow
 		}
-		summary += " " + trendMonth(recentTrend(trend), i) + " " + formatCents(cents)
 	}
-	return summary
+	return 0
 }
-
-func metricPeriod(key string) string {
-	if key == "net-income" {
-		return "Sep 1 – Sep 30, 2026"
+func flowValues(rows []db.DashboardCashFlowRow) []int64 {
+	var result []int64
+	for _, r := range rows {
+		result = append(result, r.Inflow, r.Outflow)
 	}
-	return "As of Sep 30, 2026"
+	return result
 }
-
-func breakdownHeading(key string) string {
-	switch key {
-	case "receivables":
-		return "By invoice age"
-	case "net-income":
-		return "How it's calculated"
-	default:
-		return "By account"
-	}
-}
-
-// metricExplanation is the plain-language text behind a metric's "i".
-func metricExplanation(key string) string {
-	switch key {
-	case "cash":
-		return "The money your business has available right now across its bank accounts. It goes up when customers pay you and down when you pay bills, payroll and other expenses."
-	case "receivables":
-		return "Money customers owe you for invoices you've already sent. It becomes cash when they pay. The older an invoice gets, the less likely it is to be paid, so keep an eye on the later age groups."
-	case "payables":
-		return "Money you owe vendors for bills you've received but haven't paid yet. It becomes a cash outflow when you pay those bills."
-	case "net-income":
-		return "Your profit for the period: revenue minus the costs and expenses of earning it. It isn't the same as cash, because sales and expenses count when they happen, not when money changes hands."
-	}
-	return ""
-}
-
+func monthKey(label string) string { t, _ := time.Parse("Jan 2006", label); return t.Format("2006-01") }
 
 templ HomePage(d DashboardData) {
 	@SummaShell(SummaPageMeta{Title: "Dashboard · Summa", Description: "Summa accounting dashboard", ActiveNav: "dashboard", Stylesheet: "/assets/homepage.css", ModuleScript: "/assets/dashboard.js"}, HomePageContent(d))
 }
 
 templ HomePageContent(d DashboardData) {
-	<header class="dashboard-header"><div><p class="eyebrow">{ d.Organization }</p><h1>Good morning, { d.UserName }</h1><p class="subtitle">Here’s what’s happening with your books today.</p></div><div class="header-actions"><button class="period-button" type="button"><i data-lucide="calendar"></i> { d.Period } <span><i data-lucide="chevron-down"></i></span></button><button class="new-button" type="button"><i data-lucide="plus"></i> New <span><i data-lucide="chevron-down"></i></span></button></div></header>
-	<section class="metrics" aria-label="Financial summary">
-		for _, metric := range d.Metrics {
-			<button class="metric-card" type="button" aria-haspopup="dialog" data-dialog={ "detail-" + metric.Key }><span class="metric-label">{ metric.Label }</span><span class="metric-value">{ metric.Value }</span><span class={ "metric-change " + metric.Tone }><span>{ metric.Direction }</span>{ metric.Change }</span><span class="metric-more">View details →</span></button>
+	<header class="dashboard-header"><div><p class="eyebrow">{ d.Organization }</p><h1>Dashboard</h1><p class="subtitle">Ledger activity through { d.Period }</p></div></header>
+	if d.Organization == "" {
+		<section class="panel"><h2>No organization yet</h2><p>Create an organization to begin recording activity.</p></section>
+	} else {
+		<section class="metrics" aria-label="Financial summary">
+			for _, m := range d.Metrics {
+				<button class="metric-card" type="button" aria-haspopup="dialog" data-dialog={ "detail-" + m.Key }><span class="metric-label">{ m.Label }</span><span class="metric-value">{ metricValue(m) }</span><span class="metric-change">{ metricPeriod(m.Key, d.Period) }</span><span class="metric-more">View details →</span></button>
+			}
+		</section>
+		for _, m := range d.Metrics {
+			@MetricDetailDialog(m, d.Months, d.Period)
 		}
-	</section>
-	for _, metric := range d.Metrics {
-		@MetricDetailDialog(metric, d.Aging)
+		<section class="content-columns">
+			<div class="dashboard-column">
+				<article class="panel cash-panel">
+					<div class="panel-heading"><div><h2>Cash flow</h2><p>Cash account debits and credits by month</p></div><div class="chart-key"><span><i class="key-bar inflow"></i>In</span><span><i class="key-bar outflow"></i>Out</span></div></div>
+					if len(d.Flow) == 0 {
+						<p>No cash activity in the last six months.</p>
+					} else {
+						<div class="bar-chart">
+							<div class="bars">
+								for _, month := range d.Months {
+									{{ in := flowValue(d.Flow, monthKey(month), true) }}
+									{{ out := flowValue(d.Flow, monthKey(month), false) }}
+									<div class="month"><div class="bar-pair"><i class="bar in" style={ chartHeight(flowValues(d.Flow), in) } title={ "In: " + formatCents(in) }></i><i class="bar out" style={ chartHeight(flowValues(d.Flow), out) } title={ "Out: " + formatCents(out) }></i></div><span>{ month }</span></div>
+								}
+							</div>
+						</div>
+						<div class="table-wrap">
+							<table>
+								<thead><tr><th>Month</th><th>In</th><th>Out</th></tr></thead>
+								<tbody>
+									for _, month := range d.Months {
+										<tr><td>{ month }</td><td>{ formatCents(flowValue(d.Flow, monthKey(month), true)) }</td><td>{ formatCents(flowValue(d.Flow, monthKey(month), false)) }</td></tr>
+									}
+								</tbody>
+							</table>
+						</div>
+					}
+				</article>
+				<article class="panel"><div class="panel-heading"><div><h2>Receivables aging</h2><p>Unavailable until payments can be allocated to invoices.</p></div><a href="/invoices">View invoices</a></div></article>
+			</div>
+			<div class="dashboard-column">
+				<article class="panel"><div class="panel-heading"><div><h2>Needs review</h2><p>Explore ledger-based signals in analytics.</p></div><a href="/analytics">Open analytics</a></div></article>
+				<article class="panel table-panel">
+					<div class="panel-heading"><div><h2>Recent activity</h2><p>Latest journal transactions</p></div><a href="/journal">View journal</a></div>
+					if len(d.Transactions) == 0 {
+						<p>No journal activity yet.</p>
+					} else {
+						<div class="table-wrap">
+							<table>
+								<thead><tr><th>Date</th><th>Description</th></tr></thead>
+								<tbody>
+									for i, t := range d.Transactions {
+										if i < 5 {
+											<tr><td>{ t.Date }</td><td>{ t.Description }</td></tr>
+										}
+									}
+								</tbody>
+							</table>
+						</div>
+					}
+				</article>
+			</div>
+		</section>
 	}
-	<section class="content-columns">
-		<div class="dashboard-column">
-			<article class="panel cash-panel"><div class="panel-heading"><div><h2>Cash flow</h2><p>Inflows and outflows by month</p></div><div class="chart-key"><span><i class="key-bar inflow"></i>In</span><span><i class="key-bar outflow"></i>Out</span></div></div><div class="bar-chart" role="img" aria-label="Monthly cash flow bar chart from April through September"><div class="bar-y"><span>$60K</span><span>$40K</span><span>$20K</span><span>$0</span></div><div class="bars"><div class="month"><div class="bar-pair"><i class="bar in" style="height:55%"></i><i class="bar out" style="height:37%"></i></div><span>Apr</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:62%"></i><i class="bar out" style="height:43%"></i></div><span>May</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:76%"></i><i class="bar out" style="height:51%"></i></div><span>Jun</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:67%"></i><i class="bar out" style="height:46%"></i></div><span>Jul</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:88%"></i><i class="bar out" style="height:58%"></i></div><span>Aug</span></div><div class="month"><div class="bar-pair"><i class="bar in" style="height:81%"></i><i class="bar out" style="height:49%"></i></div><span>Sep</span></div></div></div></article>
-			<article class="panel table-panel" id="receivables"><div class="panel-heading"><div><h2>Receivables aging</h2><p>$42,800 outstanding across 22 customers</p></div><a href="#invoices">View all</a></div><div class="aging-bars">
-				for _, bucket := range d.Aging {
-					<div class="aging-row"><div class="aging-label"><span>{ bucket.Label }</span><strong>{ bucket.Amount }</strong></div><div class="aging-track"><span class={ "aging-fill " + bucket.Tone }></span></div></div>
-				}
-			</div><div class="overdue-list"><p>Overdue</p>
-				for _, invoice := range d.Overdue {
-					<div class="overdue-row"><span>{ invoice.Customer } · { invoice.Number }</span><strong>{ invoice.Amount }</strong></div>
-				}
-			</div><button class="reminder-button" type="button">Send 3 reminders</button></article>
-		</div>
-		<div class="dashboard-column">
-			<article class="panel close-panel" id="close"><div class="panel-heading"><div><h2>September close</h2><p>2 of 4 tasks complete</p></div><a href="#close-all">View checklist</a></div><div class="progress"><span></span></div><div class="task-list">
-				for _, task := range d.CloseTasks {
-					<div class="task"><span class={ "task-state " + task.State }>{ task.Mark }</span><span><strong>{ task.Label }</strong><small>{ task.Detail }</small></span></div>
-				}
-			</div></article>
-			<article class="panel review-panel" id="review"><div class="panel-heading"><div><h2>Needs review</h2><p>Items that may need attention</p></div><a href="#review-all">View all</a></div><div class="review-list">
-				for _, review := range d.Reviews {
-					<div class="review-row"><span class={ "review-level " + review.Level }>{ review.Level }</span><span><strong>{ review.Title }</strong><small>{ review.Detail }</small></span></div>
-				}
-			</div></article>
-			<article class="panel table-panel" id="activity"><div class="panel-heading"><div><h2>Recent activity</h2><p>Latest events across your books</p></div><a href="#all-activity">View all</a></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Description</th><th class="amount">Amount</th></tr></thead><tbody>
-				for _, item := range d.Activity {
-					<tr><td>{ item.Date }</td><td><span class={ "activity-badge " + item.Tone }>{ item.Kind }</span></td><td>{ item.Description }</td><td class={ "amount amount-" + item.Tone }>{ item.Amount }</td></tr>
-				}
-			</tbody></table></div></article>
-		</div>
-	</section>
 }
 
-// MetricDetailDialog is the popup behind a metric card, opened by
-// assets/dashboard.js. Receivables are broken down by the dashboard's aging
-// buckets; the other metrics by the accounts behind them.
-templ MetricDetailDialog(m DashboardMetric, aging []AgingBucket) {
+func metricValue(m DashboardMetric) string {
+	if !m.Available {
+		return "Unavailable"
+	}
+	return formatCents(m.Value)
+}
+func metricPeriod(key, date string) string {
+	if key == "net-income" {
+		return "Month to date through " + date
+	}
+	return "As of " + date
+}
+
+templ MetricDetailDialog(m DashboardMetric, months []string, period string) {
 	<dialog class="detail-dialog" id={ "detail-" + m.Key } aria-labelledby={ "detail-title-" + m.Key }>
 		<form method="dialog"><button class="detail-close" aria-label="Close details">×</button></form>
 		<div class="detail-content">
-			<p class="eyebrow">{ metricPeriod(m.Key) }</p>
-			<details class="detail-info">
-				<summary><h2 id={ "detail-title-" + m.Key }>{ m.Label }</h2><span class="info-icon" aria-hidden="true">i</span></summary>
-				<p class="detail-explanation">{ metricExplanation(m.Key) }</p>
-			</details>
-			<p class="detail-value">{ m.Value }</p>
-			<section class="detail-section">
-				<h3>Last 6 months</h3>
-				<div class="trend-chart" role="img" aria-label={ trendSummary(m.Label, m.Trend) }>
-					{{ trend := recentTrend(m.Trend) }}
-					for i, cents := range trend {
-						<div class={ "trend-month", templ.KV("current", i == len(trend)-1) }><span class="trend-bar" style={ trendBarStyle(trend, cents) }><span class="trend-tip">{ formatCents(cents) }</span></span><span class="trend-label">{ trendMonth(trend, i) }</span></div>
-					}
-				</div>
-			</section>
-			<section class="detail-section">
-				<h3>{ breakdownHeading(m.Key) }</h3>
-				<div class="breakdown">
-					if m.Key == "receivables" {
-						for _, bucket := range aging {
-							<div class="breakdown-row"><span><strong>{ bucket.Label }</strong><small>{ bucket.Customers }</small></span><span class="breakdown-amount">{ bucket.Amount }</span></div>
+			<p class="eyebrow">{ metricPeriod(m.Key, period) }</p><details class="detail-info"><summary><h2 id={ "detail-title-" + m.Key }>{ m.Label }</h2><span class="info-icon" aria-hidden="true">i</span></summary><p class="detail-explanation">{ metricExplanation(m.Key) }</p></details>
+			<p class="detail-value">{ metricValue(m) }</p>
+			if m.Available {
+				<section class="detail-section">
+					<h3>Last 6 months</h3>
+					<p>Balances at month end; the current month is through today. Net income is for each month. Red bars indicate negative values.</p>
+					<div class="trend-chart">
+						for i, v := range m.Trend {
+							<div class="trend-month"><span class={ "trend-bar", templ.KV("negative", v < 0) } style={ chartHeight(m.Trend, v) }><span class="trend-tip">{ formatCents(v) }</span></span><span class="trend-label">{ months[i] }</span></div>
 						}
-					}
-					// Expenses are listed after everything else, so net income reads as
-					// revenue first, then the costs taken away from it.
-					for _, account := range m.Accounts {
-						if account.Type != "expense" {
-							<div class="breakdown-row"><strong>{ account.Name }</strong><span class={ "breakdown-amount", templ.KV("negative", breakdownAmount(account) < 0) }>{ formatCents(breakdownAmount(account)) }</span></div>
+					</div>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th>Month</th><th>Amount</th></tr></thead>
+							<tbody>
+								for i, v := range m.Trend {
+									<tr><td>{ months[i] }</td><td>{ formatCents(v) }</td></tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</section>
+				<section class="detail-section">
+					<h3>By account</h3>
+					<div class="breakdown">
+						for _, account := range m.Accounts {
+							<div class="breakdown-row"><strong>{ account.Name }</strong><span>{ formatCents(dashboardAccountAmount(account)) }</span></div>
 						}
-					}
-					for _, account := range m.Accounts {
-						if account.Type == "expense" {
-							<div class="breakdown-row"><strong>{ account.Name }</strong><span class={ "breakdown-amount", templ.KV("negative", breakdownAmount(account) < 0) }>{ formatCents(breakdownAmount(account)) }</span></div>
-						}
-					}
-					// Receivables' aging amounts are display text, so its total is the card's value.
-					if m.Key == "receivables" {
-						<div class="breakdown-row breakdown-total"><strong>Total</strong><strong>{ m.Value }</strong></div>
-					} else {
-						<div class="breakdown-row breakdown-total"><strong>Total</strong><strong>{ formatCents(breakdownTotal(m.Accounts)) }</strong></div>
-					}
-				</div>
-			</section>
-			<p class="detail-note">Sample data. These figures will come from the ledger once reports are connected.</p>
+						<div class="breakdown-row breakdown-total"><strong>Total</strong><strong>{ formatCents(m.Value) }</strong></div>
+					</div>
+				</section>
+			} else {
+				<p>No matching account is configured.</p>
+			}
 		</div>
 	</dialog>
+}
+
+func metricExplanation(key string) string {
+	switch key {
+	case "cash":
+		return "Debit less credit entries in the asset account named Cash."
+	case "receivables":
+		return "Debit less credit entries in the Accounts Receivable asset account. Individual invoice payment status is not tracked."
+	case "payables":
+		return "Credit less debit entries in the Accounts Payable liability account."
+	case "net-income":
+		return "Revenue less expenses for the calendar month, including entries through today."
+	}
+	return ""
 }

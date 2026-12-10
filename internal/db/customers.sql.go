@@ -11,29 +11,66 @@ import (
 )
 
 const createCustomer = `-- name: CreateCustomer :one
-INSERT INTO customers (organization_id, name, email) VALUES (?, ?, ?) RETURNING id, organization_id, name, email
+INSERT INTO customers (organization_id, name, email, phone, contact_person, notes) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, organization_id, name, email, phone, contact_person, notes
 `
 
 type CreateCustomerParams struct {
 	OrganizationID int64
 	Name           string
 	Email          sql.NullString
+	Phone          sql.NullString
+	ContactPerson  sql.NullString
+	Notes          sql.NullString
 }
 
 func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (Customer, error) {
-	row := q.db.QueryRowContext(ctx, createCustomer, arg.OrganizationID, arg.Name, arg.Email)
+	row := q.db.QueryRowContext(ctx, createCustomer,
+		arg.OrganizationID,
+		arg.Name,
+		arg.Email,
+		arg.Phone,
+		arg.ContactPerson,
+		arg.Notes,
+	)
 	var i Customer
 	err := row.Scan(
 		&i.ID,
 		&i.OrganizationID,
 		&i.Name,
 		&i.Email,
+		&i.Phone,
+		&i.ContactPerson,
+		&i.Notes,
+	)
+	return i, err
+}
+
+const getCustomer = `-- name: GetCustomer :one
+SELECT id, organization_id, name, email, phone, contact_person, notes FROM customers WHERE organization_id = ?1 AND id = ?2
+`
+
+type GetCustomerParams struct {
+	OrganizationID int64
+	CustomerID     int64
+}
+
+func (q *Queries) GetCustomer(ctx context.Context, arg GetCustomerParams) (Customer, error) {
+	row := q.db.QueryRowContext(ctx, getCustomer, arg.OrganizationID, arg.CustomerID)
+	var i Customer
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.ContactPerson,
+		&i.Notes,
 	)
 	return i, err
 }
 
 const listCustomers = `-- name: ListCustomers :many
-SELECT id, organization_id, name, email FROM customers WHERE organization_id = ? ORDER BY name, id
+SELECT id, organization_id, name, email, phone, contact_person, notes FROM customers WHERE organization_id = ? ORDER BY name, id
 `
 
 func (q *Queries) ListCustomers(ctx context.Context, organizationID int64) ([]Customer, error) {
@@ -50,6 +87,9 @@ func (q *Queries) ListCustomers(ctx context.Context, organizationID int64) ([]Cu
 			&i.OrganizationID,
 			&i.Name,
 			&i.Email,
+			&i.Phone,
+			&i.ContactPerson,
+			&i.Notes,
 		); err != nil {
 			return nil, err
 		}
@@ -62,4 +102,42 @@ func (q *Queries) ListCustomers(ctx context.Context, organizationID int64) ([]Cu
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateCustomer = `-- name: UpdateCustomer :one
+UPDATE customers SET name = ?1, email = ?2, phone = ?3, contact_person = ?4, notes = ?5
+WHERE organization_id = ?6 AND id = ?7 RETURNING id, organization_id, name, email, phone, contact_person, notes
+`
+
+type UpdateCustomerParams struct {
+	Name           string
+	Email          sql.NullString
+	Phone          sql.NullString
+	ContactPerson  sql.NullString
+	Notes          sql.NullString
+	OrganizationID int64
+	CustomerID     int64
+}
+
+func (q *Queries) UpdateCustomer(ctx context.Context, arg UpdateCustomerParams) (Customer, error) {
+	row := q.db.QueryRowContext(ctx, updateCustomer,
+		arg.Name,
+		arg.Email,
+		arg.Phone,
+		arg.ContactPerson,
+		arg.Notes,
+		arg.OrganizationID,
+		arg.CustomerID,
+	)
+	var i Customer
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.Email,
+		&i.Phone,
+		&i.ContactPerson,
+		&i.Notes,
+	)
+	return i, err
 }

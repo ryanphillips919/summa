@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"summa/internal/db"
+	"summa/internal/demo"
 	"summa/internal/security"
 
 	"github.com/go-chi/chi/v5"
@@ -50,6 +51,7 @@ func main() {
 	r.Mount("/", app.homepageRoutes())
 	r.Mount("/journal", app.journalRoutes())
 	r.Mount("/invoices", app.invoiceRoutes())
+	r.Mount("/customers", app.customerRoutes())
 	r.Mount("/timeline", app.timelineRoutes())
 	r.Mount("/analytics", app.analyticsRoutes())
 	r.Mount("/api/analytics", app.analyticsAPIRoutes())
@@ -69,9 +71,16 @@ func main() {
 }
 
 func appInit() (*App, func(), error) {
-	dbPath := os.Getenv("SUMMA_DB")
-	if dbPath == "" {
-		dbPath = "data/summa.db"
+	files, err := fs.Sub(migrations, "internal/db/migrations")
+	if err != nil {
+		return nil, nil, fmt.Errorf("load demo migrations: %w", err)
+	}
+	dbPath, created, err := demo.DatabasePath(context.Background(), os.Getenv("SUMMA_DB"), "data/northstar-demo.db", time.Now(), files)
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare demo database: %w", err)
+	}
+	if created {
+		log.Printf("created Northstar demo database at %s", dbPath)
 	}
 
 	nc, ns, err := startEmbeddedNATS(true, true)
