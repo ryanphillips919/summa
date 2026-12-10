@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 
+	"summa/internal/db"
 	"summa/views"
 
 	"github.com/go-chi/chi/v5"
@@ -22,10 +23,44 @@ func sampleDashboardData() views.DashboardData {
 	return views.DashboardData{
 		Organization: "Acme Corporation", UserName: "User", Period: "Sep 1, 2026 – Sep 30, 2026",
 		Metrics: []views.DashboardMetric{
-			{Label: "Cash position", Value: "$125,430", Change: "+12% vs. last month", Direction: "↑", Tone: "positive"},
-			{Label: "Accounts receivable", Value: "$42,800", Change: "8% lower than last month", Direction: "↓", Tone: "positive"},
-			{Label: "Accounts payable", Value: "$28,650", Change: "15% lower than last month", Direction: "↓", Tone: "positive"},
-			{Label: "Net income", Value: "$36,210", Change: "+18% vs. last month", Direction: "↑", Tone: "positive"},
+			// Trend is the last six month-end values in cents. Accounts stands in
+			// for a.queries.AccountTotals until the dashboard reads the ledger;
+			// each card's accounts add up to its value.
+			{
+				Key: "cash", Label: "Cash position", Value: "$125,430", Change: "+12% vs. last month", Direction: "↑", Tone: "positive",
+				Trend: []int64{9240000, 9815000, 10480000, 10830000, 11199000, 12543000},
+				Accounts: []db.AccountTotalsRow{
+					{ID: 1, Name: "Business savings", Type: "asset", Debits: 2500000, Credits: 0},
+					{ID: 2, Name: "Operating checking", Type: "asset", Debits: 41250000, Credits: 31429000},
+					{ID: 3, Name: "Petty cash", Type: "asset", Debits: 350000, Credits: 128000},
+				},
+			},
+			{
+				Key: "receivables", Label: "Accounts receivable", Value: "$42,800", Change: "8% lower than last month", Direction: "↓", Tone: "positive",
+				Trend: []int64{3890000, 4120000, 4475000, 4510000, 4652000, 4280000},
+			},
+			{
+				Key: "payables", Label: "Accounts payable", Value: "$28,650", Change: "15% lower than last month", Direction: "↓", Tone: "positive",
+				Trend: []int64{2430000, 2690000, 3145000, 3020000, 3371000, 2865000},
+				Accounts: []db.AccountTotalsRow{
+					{ID: 4, Name: "Accrued expenses", Type: "liability", Debits: 300000, Credits: 604000},
+					{ID: 5, Name: "Credit card payable", Type: "liability", Debits: 850000, Credits: 1268000},
+					{ID: 6, Name: "Trade payables", Type: "liability", Debits: 6800000, Credits: 8943000},
+				},
+			},
+			{
+				Key: "net-income", Label: "Net income", Value: "$36,210", Change: "+18% vs. last month", Direction: "↑", Tone: "positive",
+				Trend: []int64{2410000, 2680000, 3390000, 2840000, 3069000, 3621000},
+				Accounts: []db.AccountTotalsRow{
+					{ID: 7, Name: "Cost of goods sold", Type: "expense", Debits: 4132000, Credits: 0},
+					{ID: 8, Name: "Payroll", Type: "expense", Debits: 2240000, Credits: 0},
+					{ID: 9, Name: "Rent", Type: "expense", Debits: 650000, Credits: 0},
+					{ID: 10, Name: "Sales revenue", Type: "revenue", Debits: 0, Credits: 9748000},
+					{ID: 11, Name: "Service revenue", Type: "revenue", Debits: 0, Credits: 1500000},
+					{ID: 12, Name: "Software and subscriptions", Type: "expense", Debits: 315000, Credits: 0},
+					{ID: 13, Name: "Travel", Type: "expense", Debits: 290000, Credits: 0},
+				},
+			},
 		},
 		CloseTasks: []views.CloseTask{
 			{Label: "Reconcile operating checking", Detail: "2 transactions remaining", State: "in-progress", Mark: ""},
