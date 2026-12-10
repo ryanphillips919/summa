@@ -16,6 +16,12 @@ FROM invoices
 WHERE invoices.id = ?4
   AND invoices.organization_id = ?5
   AND invoices.posted_transaction_id IS NULL
+  AND CASE
+    WHEN ?2 <= 0 OR ?3 < 0 THEN 0
+    WHEN ?3 > 0 AND ?2 > 9223372036854775807 / ?3 THEN 0
+    ELSE (SELECT COALESCE(SUM(quantity * unit_price_cents), 0) FROM invoice_lines WHERE invoice_id = invoices.id)
+      <= 9223372036854775807 - ?2 * ?3
+  END
 RETURNING id, invoice_id, description, quantity, unit_price_cents
 `
 
@@ -45,6 +51,43 @@ func (q *Queries) CreateInvoiceLine(ctx context.Context, arg CreateInvoiceLinePa
 		&i.UnitPriceCents,
 	)
 	return i, err
+}
+
+const deleteDraftInvoiceLine = `-- name: DeleteDraftInvoiceLine :one
+DELETE FROM invoice_lines
+WHERE invoice_lines.id = ?1 AND invoice_lines.invoice_id = ?2
+  AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = invoice_lines.invoice_id
+    AND i.organization_id = ?3 AND i.posted_transaction_id IS NULL)
+RETURNING invoice_lines.id
+`
+
+type DeleteDraftInvoiceLineParams struct {
+	LineID         int64
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+func (q *Queries) DeleteDraftInvoiceLine(ctx context.Context, arg DeleteDraftInvoiceLineParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, deleteDraftInvoiceLine, arg.LineID, arg.InvoiceID, arg.OrganizationID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deleteDraftInvoiceLines = `-- name: DeleteDraftInvoiceLines :exec
+DELETE FROM invoice_lines WHERE invoice_id = ?1
+  AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = invoice_lines.invoice_id
+    AND i.organization_id = ?2 AND i.posted_transaction_id IS NULL)
+`
+
+type DeleteDraftInvoiceLinesParams struct {
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+func (q *Queries) DeleteDraftInvoiceLines(ctx context.Context, arg DeleteDraftInvoiceLinesParams) error {
+	_, err := q.db.ExecContext(ctx, deleteDraftInvoiceLines, arg.InvoiceID, arg.OrganizationID)
+	return err
 }
 
 const invoiceTotal = `-- name: InvoiceTotal :one
@@ -108,4 +151,49 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, arg ListInvoiceLinesPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateDraftInvoiceLine = `-- name: UpdateDraftInvoiceLine :one
+UPDATE invoice_lines SET description = ?1, quantity = ?2,
+  unit_price_cents = ?3
+WHERE invoice_lines.id = ?4 AND invoice_lines.invoice_id = ?5
+  AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = invoice_lines.invoice_id
+    AND i.organization_id = ?6 AND i.posted_transaction_id IS NULL)
+  AND CASE
+    WHEN ?2 <= 0 OR ?3 < 0 THEN 0
+    WHEN ?3 > 0 AND ?2 > 9223372036854775807 / ?3 THEN 0
+    ELSE (SELECT COALESCE(SUM(quantity * unit_price_cents), 0) FROM invoice_lines
+      WHERE invoice_lines.invoice_id = ?5 AND invoice_lines.id != ?4)
+      <= 9223372036854775807 - ?2 * ?3
+  END
+RETURNING id, invoice_id, description, quantity, unit_price_cents
+`
+
+type UpdateDraftInvoiceLineParams struct {
+	Description    string
+	Quantity       int64
+	UnitPriceCents int64
+	LineID         int64
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+func (q *Queries) UpdateDraftInvoiceLine(ctx context.Context, arg UpdateDraftInvoiceLineParams) (InvoiceLine, error) {
+	row := q.db.QueryRowContext(ctx, updateDraftInvoiceLine,
+		arg.Description,
+		arg.Quantity,
+		arg.UnitPriceCents,
+		arg.LineID,
+		arg.InvoiceID,
+		arg.OrganizationID,
+	)
+	var i InvoiceLine
+	err := row.Scan(
+		&i.ID,
+		&i.InvoiceID,
+		&i.Description,
+		&i.Quantity,
+		&i.UnitPriceCents,
+	)
+	return i, err
 }

@@ -44,6 +44,25 @@ func (q *Queries) CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (I
 	return i, err
 }
 
+const deleteDraftInvoice = `-- name: DeleteDraftInvoice :one
+DELETE FROM invoices
+WHERE id = ?1 AND organization_id = ?2
+  AND posted_transaction_id IS NULL
+RETURNING id
+`
+
+type DeleteDraftInvoiceParams struct {
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+func (q *Queries) DeleteDraftInvoice(ctx context.Context, arg DeleteDraftInvoiceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, deleteDraftInvoice, arg.InvoiceID, arg.OrganizationID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getInvoice = `-- name: GetInvoice :one
 SELECT id, organization_id, customer_id, number, issue_date, due_date, posted_transaction_id FROM invoices
 WHERE id = ?1
@@ -67,6 +86,50 @@ func (q *Queries) GetInvoice(ctx context.Context, arg GetInvoiceParams) (Invoice
 		&i.IssueDate,
 		&i.DueDate,
 		&i.PostedTransactionID,
+	)
+	return i, err
+}
+
+const getInvoiceDetails = `-- name: GetInvoiceDetails :one
+SELECT i.id, i.number, i.issue_date, i.due_date, i.posted_transaction_id,
+       i.customer_id, c.name AS customer_name,
+       CAST(COALESCE(SUM(l.quantity * l.unit_price_cents), 0) AS INTEGER) AS total_cents
+FROM invoices i
+JOIN customers c ON c.id = i.customer_id AND c.organization_id = i.organization_id
+LEFT JOIN invoice_lines l ON l.invoice_id = i.id
+WHERE i.id = ?1 AND i.organization_id = ?2
+GROUP BY i.id
+`
+
+type GetInvoiceDetailsParams struct {
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+type GetInvoiceDetailsRow struct {
+	ID                  int64
+	Number              string
+	IssueDate           string
+	DueDate             string
+	PostedTransactionID sql.NullInt64
+	CustomerID          int64
+	CustomerName        string
+	TotalCents          int64
+}
+
+// GetInvoiceDetails returns an invoice with its customer and total.
+func (q *Queries) GetInvoiceDetails(ctx context.Context, arg GetInvoiceDetailsParams) (GetInvoiceDetailsRow, error) {
+	row := q.db.QueryRowContext(ctx, getInvoiceDetails, arg.InvoiceID, arg.OrganizationID)
+	var i GetInvoiceDetailsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Number,
+		&i.IssueDate,
+		&i.DueDate,
+		&i.PostedTransactionID,
+		&i.CustomerID,
+		&i.CustomerName,
+		&i.TotalCents,
 	)
 	return i, err
 }
@@ -106,6 +169,55 @@ func (q *Queries) ListInvoices(ctx context.Context, organizationID int64) ([]Inv
 	return items, nil
 }
 
+const listInvoicesWithCustomers = `-- name: ListInvoicesWithCustomers :many
+SELECT i.id, i.number, i.issue_date, i.due_date, i.posted_transaction_id, c.name AS customer_name,
+       CAST(COALESCE(SUM(l.quantity * l.unit_price_cents), 0) AS INTEGER) AS total_cents
+FROM invoices i JOIN customers c ON c.id = i.customer_id AND c.organization_id = i.organization_id
+LEFT JOIN invoice_lines l ON l.invoice_id = i.id
+WHERE i.organization_id = ? GROUP BY i.id ORDER BY i.issue_date DESC, i.id DESC
+`
+
+type ListInvoicesWithCustomersRow struct {
+	ID                  int64
+	Number              string
+	IssueDate           string
+	DueDate             string
+	PostedTransactionID sql.NullInt64
+	CustomerName        string
+	TotalCents          int64
+}
+
+func (q *Queries) ListInvoicesWithCustomers(ctx context.Context, organizationID int64) ([]ListInvoicesWithCustomersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInvoicesWithCustomers, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvoicesWithCustomersRow
+	for rows.Next() {
+		var i ListInvoicesWithCustomersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.IssueDate,
+			&i.DueDate,
+			&i.PostedTransactionID,
+			&i.CustomerName,
+			&i.TotalCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markInvoicePosted = `-- name: MarkInvoicePosted :one
 UPDATE invoices
 SET posted_transaction_id = ?1
@@ -124,6 +236,45 @@ type MarkInvoicePostedParams struct {
 // MarkInvoicePosted links an invoice to its ledger transaction exactly once.
 func (q *Queries) MarkInvoicePosted(ctx context.Context, arg MarkInvoicePostedParams) (Invoice, error) {
 	row := q.db.QueryRowContext(ctx, markInvoicePosted, arg.TransactionID, arg.InvoiceID, arg.OrganizationID)
+	var i Invoice
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.CustomerID,
+		&i.Number,
+		&i.IssueDate,
+		&i.DueDate,
+		&i.PostedTransactionID,
+	)
+	return i, err
+}
+
+const updateDraftInvoice = `-- name: UpdateDraftInvoice :one
+UPDATE invoices SET customer_id = ?1, number = ?2,
+  issue_date = ?3, due_date = ?4
+WHERE id = ?5 AND organization_id = ?6
+  AND posted_transaction_id IS NULL
+RETURNING id, organization_id, customer_id, number, issue_date, due_date, posted_transaction_id
+`
+
+type UpdateDraftInvoiceParams struct {
+	CustomerID     int64
+	Number         string
+	IssueDate      string
+	DueDate        string
+	InvoiceID      int64
+	OrganizationID int64
+}
+
+func (q *Queries) UpdateDraftInvoice(ctx context.Context, arg UpdateDraftInvoiceParams) (Invoice, error) {
+	row := q.db.QueryRowContext(ctx, updateDraftInvoice,
+		arg.CustomerID,
+		arg.Number,
+		arg.IssueDate,
+		arg.DueDate,
+		arg.InvoiceID,
+		arg.OrganizationID,
+	)
 	var i Invoice
 	err := row.Scan(
 		&i.ID,
